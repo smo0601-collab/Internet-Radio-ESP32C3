@@ -176,9 +176,9 @@ function upd(){let f=$('fw').files[0],m=$('um');if(!f){m.textContent='Bitte Date
  x.upload.onprogress=e=>m.textContent=e.loaded<e.total?'Hochladen ... '+Math.round(e.loaded*100/e.total)+' %':'Wird geschrieben und geprüft ...';
  x.onload=()=>{m.textContent=x.status==401?'Nicht angemeldet: Seite neu laden, anmelden und erneut versuchen.':x.responseText;if(x.status==200)setTimeout(()=>location.reload(),12000)};
  x.onerror=()=>m.textContent='Verbindung abgebrochen. Nach dem Neustart unter Diagnose → Protokoll anzeigen nachsehen.';x.send(fd)})}
-const DSP=[['Klassisch','Sendername, Titel als Lauftext und Senderskala'],['Große Uhr','Uhrzeit groß, darunter Sender und Titel'],
- ['VU-Meter','Analoges Zeigerinstrument, folgt der Musik'],['Equalizer','16 Pegelbalken mit Spitzenwert-Anzeige'],
- ['Zeichenregen','Fallende Zeichen, Sender in der Mitte'],['Snake','Eine Schlange fährt von selbst, frisst Punkte und wächst']];
+const DSP=[['Klassisch','Sendername, Titel als Lauftext und Senderskala'],['VU-Meter','Analoges Zeigerinstrument, folgt der Musik'],
+ ['Equalizer','16 Pegelbalken mit Spitzenwert-Anzeige'],['Oszilloskop','Die echte Wellenform der Musik, live'],
+ ['Welle','Drei Sinuskurven, Höhe und Tempo folgen der Musik']];
 function drawDsp(){$('dsp').innerHTML=DSP.map((d,i)=>'<label><input type="radio" name="ds" value="'+i+'"'+(S.disp==i?' checked':'')+' onchange="cmd(\'disp\',\'&s='+i+'\')"><div><b>'+d[0]+'</b><span>'+d[1]+'</span></div></label>').join('')}
 function diag(){fetch('/api/diag').then(r=>r.text()).then(t=>$('dg').textContent=t).catch(()=>{})}
 function showLog(c){fetch('/api/log'+(c?'?crash=1':'')).then(r=>r.text()).then(t=>{let l=$('lg');l.style.display='block';l.textContent=t;l.scrollTop=l.scrollHeight})}

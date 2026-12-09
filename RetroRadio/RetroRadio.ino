@@ -55,7 +55,7 @@
 #include <ArduinoOTA.h>
 #include <LittleFS.h>
 #include <vector>
-#define FW_VERSION "1.9.0"
+#define FW_VERSION "1.9.1"
 #include "webui.h"
 
 #include "AudioFileSourceICYStream.h"
@@ -212,9 +212,9 @@ int8_t   schedLast = -1;            // zuletzt erkannter Zustand: 0 = An-Zeit, 1
 bool     dispSleep = false;         // Display laut Zeitplan aus
 uint32_t dispWakeUntil = 0;         // per Taste kurz eingeschaltet
 // Anzeige-Stil des Radio-Bildschirms
-#define DISP_N 6
-uint8_t  dispStyle = 0;             // 0 Klassisch, 1 Uhr, 2 VU-Meter, 3 Equalizer, 4 Zeichenregen, 5 Snake
-const char *DISP_NAMES[DISP_N] = { "Klassisch", "Grosse Uhr", "VU-Meter", "Equalizer", "Zeichenregen", "Snake" };
+#define DISP_N 5
+uint8_t  dispStyle = 0;             // 0 Klassisch, 1 VU-Meter, 2 Equalizer, 3 Oszilloskop, 4 Welle
+const char *DISP_NAMES[DISP_N] = { "Klassisch", "VU-Meter", "Equalizer", "Oszilloskop", "Welle" };
 bool standby    = false;
 uint32_t saveAt = 0;
 
@@ -421,15 +421,21 @@ void diagSummary() {
 //                               AUDIO-TASK
 // ===========================================================================
 // I2S-Ausgabe, die nebenbei den Spitzenpegel misst (für VU-Meter und Equalizer)
+// und jeden 3. Abtastwert für das Oszilloskop aufhebt
 class LevelI2S : public AudioOutputI2S {
 public:
   volatile int32_t peak = 0;
+  int8_t   wave[256];
+  volatile uint8_t wpos = 0;
+  uint8_t  dec = 0;
   bool ConsumeSample(int16_t s[2]) override {
     int32_t a = s[0] < 0 ? -(int32_t)s[0] : s[0];
     int32_t b = s[1] < 0 ? -(int32_t)s[1] : s[1];
     if (b > a) a = b;
     if (a > peak) peak = a;
-    return AudioOutputI2S::ConsumeSample(s);
+    bool ok = AudioOutputI2S::ConsumeSample(s);
+    if (ok && ++dec >= 3) { dec = 0; wave[wpos++] = (int8_t)((((int32_t)s[0] + s[1]) / 2) >> 8); }
+    return ok;
   }
 };
 static LevelI2S                  *aOut = nullptr;
@@ -923,18 +929,7 @@ static float audioLevel() {
   return lvl;
 }
 
-// ---- Stil 1: große Uhr
-static void drawClock() {
-  drawNameSmall(9);
-  struct tm t;
-  char b[8] = "--:--";
-  if (getLocalTime(&t, 0) && t.tm_year >= 120) strftime(b, sizeof(b), "%H:%M", &t);
-  u8g2.setFont(u8g2_font_logisoso28_tn);
-  u8g2.drawStr((128 - u8g2.getStrWidth(b)) / 2, 45, b);
-  if (!drawVolumeBar()) drawTitleRow(52, 62);
-}
-
-// ---- Stil 2: analoges VU-Meter
+// ---- Stil 1: analoges VU-Meter
 static void drawVU() {
   drawNameSmall(8);
   static float needle = 0;
@@ -967,7 +962,7 @@ static void drawVU() {
   drawVolumeBar();
 }
 
-// ---- Stil 3: Equalizer-Balken (folgen dem Pegel, jede Frequenzgruppe tanzt etwas anders)
+// ---- Stil 2: Equalizer-Balken (folgen dem Pegel, jede Frequenzgruppe tanzt etwas anders)
 static void drawEQ() {
   drawNameSmall(8);
   const int N = 16;
@@ -989,77 +984,53 @@ static void drawEQ() {
   if (!drawVolumeBar()) drawTitleRow(52, 62);
 }
 
-// ---- Stil 4: Zeichenregen (fallende Zeichen, Sender in der Mitte)
-static void drawRain() {
-  const int COLS = 21;
-  static int8_t head[COLS], len[COLS], spd[COLS], tick[COLS];
-  static char ch[COLS][11];
-  static bool init = false;
-  if (!init) {
-    init = true;
-    for (int c = 0; c < COLS; c++) { head[c] = -(int8_t)(esp_random() % 12); len[c] = 4 + esp_random() % 6; spd[c] = 1 + esp_random() % 3; }
+// ---- Stil 3: Oszilloskop (echte Wellenform, Triggerung auf steigenden Nulldurchgang)
+static void drawScope() {
+  drawNameSmall(8);
+  const int Y0 = 13, HH = 38, CY = Y0 + HH / 2;
+  u8g2.drawFrame(0, Y0 - 2, 128, HH + 4);
+  for (int x = 8; x < 128; x += 16) u8g2.drawPixel(x, CY);          // Mittellinie gepunktet
+  static int8_t buf[256];
+  uint8_t end = aOut ? aOut->wpos : 0;
+  for (int i = 0; i < 256; i++) buf[i] = aOut && playState == PS_PLAYING ? aOut->wave[(uint8_t)(end + i)] : 0;
+  int start = 0;
+  for (int i = 1; i < 120; i++) if (buf[i - 1] < 0 && buf[i] >= 0) { start = i; break; }
+  int mx = 1;
+  for (int i = 0; i < 126; i++) mx = max(mx, abs((int)buf[start + i]));
+  static float gain = 1;
+  float g = constrain(100.0f / mx, 1.0f, 6.0f);                      // leise Stellen etwas verstärken
+  gain += (g - gain) * 0.2f;
+  int py = CY;
+  for (int x = 0; x < 126; x++) {
+    int y = CY - (int)(buf[start + x] * gain * (HH / 2 - 1) / 128);
+    y = constrain(y, Y0, Y0 + HH - 1);
+    if (x) u8g2.drawLine(x, py, x + 1, y);
+    py = y;
   }
-  u8g2.setFont(u8g2_font_4x6_tf);
-  for (int c = 0; c < COLS; c++) {
-    if (++tick[c] >= spd[c]) {
-      tick[c] = 0; head[c]++;
-      for (int k = 9; k > 0; k--) ch[c][k] = ch[c][k - 1];
-      ch[c][0] = "0123456789ABCDEFXZ<>=+*:"[esp_random() % 24];
-      if (head[c] - len[c] > 10) { head[c] = -(int8_t)(esp_random() % 8); len[c] = 4 + esp_random() % 6; spd[c] = 1 + esp_random() % 3; }
-    }
-    for (int k = 0; k < len[c]; k++) {
-      int row = head[c] - k;
-      if (row < 0 || row > 10) continue;
-      char t[2] = { ch[c][k] ? ch[c][k] : '0', 0 };
-      if (k == 0) { u8g2.drawBox(c * 6, row * 6, 5, 6); u8g2.setDrawColor(0); u8g2.drawStr(c * 6 + 1, row * 6 + 5, t); u8g2.setDrawColor(1); }
-      else if (k < len[c] - 1 || (esp_random() & 1)) u8g2.drawStr(c * 6 + 1, row * 6 + 5, t);
-    }
-  }
-  // Sender in einem Kasten
-  u8g2.setFont(u8g2_font_7x13B_tf);
-  const char *nm = curName();
-  if (u8g2.getUTF8Width(nm) > 114) u8g2.setFont(u8g2_font_6x10_tf);
-  if (u8g2.getUTF8Width(nm) > 114) u8g2.setFont(u8g2_font_5x8_tf);
-  int w = min(124, (int)u8g2.getUTF8Width(nm) + 10);
-  u8g2.setDrawColor(0); u8g2.drawBox((128 - w) / 2, 17, w, 18); u8g2.setDrawColor(1);
-  u8g2.drawFrame((128 - w) / 2, 17, w, 18);
-  u8g2.setClipWindow((128 - w) / 2 + 2, 18, (128 + w) / 2 - 3, 34);
-  u8g2.drawUTF8(max((128 - w) / 2 + 5, (128 - (int)u8g2.getUTF8Width(nm)) / 2), 30, nm);
-  u8g2.setMaxClipWindow();
-  if (!drawVolumeBar()) {
-    u8g2.setDrawColor(0); u8g2.drawBox(0, 52, 128, 12); u8g2.setDrawColor(1);
-    drawTitleRow(52, 62);
-  }
+  if (!drawVolumeBar()) drawTitleRow(52, 62);
 }
 
-// ---- Stil 5: Snake (fährt von selbst, frisst Punkte, wächst)
-static void drawSnake() {
-  const int GW = 31, GH = 9, CS = 4, X0 = 2, Y0 = 13;
-  static int8_t sx[64], sy[64];
-  static int n = 0, fx = 0, fy = 0, dx = 1, dy = 0;
-  auto occupied = [&](int x, int y) { for (int i = 0; i < n; i++) if (sx[i] == x && sy[i] == y) return true; return false; };
-  auto newFood = [&]() { do { fx = esp_random() % GW; fy = esp_random() % GH; } while (occupied(fx, fy)); };
-  if (n == 0) { n = 4; for (int i = 0; i < n; i++) { sx[i] = 8 - i; sy[i] = 4; } dx = 1; dy = 0; newFood(); }
-  // Richtung: zum Futter, ohne in Wand oder sich selbst zu fahren
-  int cand[4][2] = { {dx, dy}, {dy, -dx}, {-dy, dx}, {-dx, -dy} };
-  int best = -1, bestD = 9999;
+// ---- Stil 4: Welle (drei Sinuskurven, Höhe und Tempo folgen dem Pegel)
+static void drawWave() {
+  drawNameSmall(8);
+  static float ph1 = 0, ph2 = 0, ph3 = 0, amp = 0;
+  float l = audioLevel();
+  float v = l > 0.0001f ? constrain((20.0f * log10f(l) + 36.0f) / 36.0f, 0.0f, 1.0f) : 0;
+  amp += (v - amp) * 0.35f;
+  ph1 += 0.25f + amp * 0.5f; ph2 -= 0.17f + amp * 0.3f; ph3 += 0.09f + amp * 0.2f;
+  const int CY = 31, A = 18;
   for (int k = 0; k < 3; k++) {
-    int nx = sx[0] + cand[k][0], ny = sy[0] + cand[k][1];
-    if (nx < 0 || ny < 0 || nx >= GW || ny >= GH || occupied(nx, ny)) continue;
-    int d = abs(nx - fx) + abs(ny - fy) + (esp_random() % 3 == 0 ? 1 : 0);
-    if (d < bestD) { bestD = d; best = k; }
+    float f = k == 0 ? 0.075f : (k == 1 ? 0.12f : 0.045f);
+    float ph = k == 0 ? ph1 : (k == 1 ? ph2 : ph3);
+    float a = A * amp * (k == 0 ? 1.0f : (k == 1 ? 0.6f : 0.8f)) + 1.0f;
+    int py = CY;
+    for (int x = 0; x < 128; x += 2) {
+      float env = sinf(PI * x / 127.0f);                               // zu den Rändern flacher
+      int y = CY - (int)(a * env * sinf(x * f + ph));
+      if (x) { if (k == 1) { if ((x / 2) % 2) u8g2.drawLine(x - 2, py, x, y); } else u8g2.drawLine(x - 2, py, x, y); }
+      py = y;
+    }
   }
-  if (best < 0) { n = 0; return drawSnake(); }                     // festgefahren: neues Spiel
-  dx = cand[best][0]; dy = cand[best][1];
-  bool eat = sx[0] + dx == fx && sy[0] + dy == fy;
-  if (eat && n < 63) n++;
-  for (int i = n - 1; i > 0; i--) { sx[i] = sx[i - 1]; sy[i] = sy[i - 1]; }
-  sx[0] += dx; sy[0] += dy;
-  if (eat) { if (n >= 40) n = 0; else newFood(); }
-  drawNameSmall(9);
-  u8g2.drawFrame(X0 - 2, Y0 - 2, GW * CS + 4, GH * CS + 3);
-  for (int i = 0; i < n; i++) u8g2.drawBox(X0 + sx[i] * CS, Y0 + sy[i] * CS, CS - 1, CS - 1);
-  u8g2.drawFrame(X0 + fx * CS, Y0 + fy * CS, CS - 1, CS - 1);
   if (!drawVolumeBar()) drawTitleRow(52, 62);
 }
 
@@ -1067,17 +1038,16 @@ static void drawClassic();
 static void drawRadio() {
   if (pendingStation >= 0 || dispStyle == 0) { drawClassic(); return; }   // beim Senderwechsel immer die Skala
   switch (dispStyle) {
-    case 1: drawClock(); break;
-    case 2: drawVU(); break;
-    case 3: drawEQ(); break;
-    case 4: drawRain(); break;
-    default: drawSnake(); break;
+    case 1: drawVU(); break;
+    case 2: drawEQ(); break;
+    case 3: drawScope(); break;
+    default: drawWave(); break;
   }
 }
 
 static void setDispStyle(int s) {
   dispStyle = constrain(s, 0, DISP_N - 1);
-  prefs.putUChar("dStyle", dispStyle);
+  prefs.putUChar("dSty", dispStyle);
   dirty = true;
 }
 
@@ -2130,7 +2100,7 @@ void setup() {
   volume     = constrain(prefs.getInt("volume", VOL_DEFAULT), 0, VOL_MAX);
   contrast   = constrain(prefs.getInt("contrast", 200), 0, 255);
   schedMode  = min<uint8_t>(prefs.getUChar("schMode", 0), 2);
-  dispStyle  = min<uint8_t>(prefs.getUChar("dStyle", 0), DISP_N - 1);
+  dispStyle  = min<uint8_t>(prefs.getUChar("dSty", 0), DISP_N - 1);
   schedOn    = min<uint16_t>(prefs.getUShort("schOn", 7 * 60), 1439);
   schedOff   = min<uint16_t>(prefs.getUShort("schOff", 22 * 60), 1439);
   configTzTime(TZ_INFO, "pool.ntp.org", "time.google.com", "fritz.box");
@@ -2263,7 +2233,7 @@ void loop() {
   // periodisch neu zeichnen (Status, WLAN-Balken, Cursor, Overlay-Ende)
   static uint32_t lastDraw = 0;
   uint32_t period = screen == SCR_WIFI_PASS ? 200 : (playState == PS_BUFFERING ? 300 : 1000);
-  if (screen == SCR_RADIO && dispStyle >= 2 && pendingStation < 0) period = 70;   // Animationen ~14 Bilder/s
+  if (screen == SCR_RADIO && dispStyle >= 1 && pendingStation < 0) period = 70;   // Animationen ~14 Bilder/s
   if (now - lastDraw > period) dirty = true;
   static PlayState lastPs = PS_STOPPED;
   if (playState != lastPs) { lastPs = playState; dirty = true; }

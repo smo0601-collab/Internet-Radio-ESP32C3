@@ -4,7 +4,7 @@
 
 Ein kleines Internetradio im Stil der 50er-Jahre mit ESP32-C3 SuperMini, 0,96"-OLED mit 4 Tasten, MAX98357A-Verstärker und 3-W-Lautsprecher. Das kompakte Gehäuse (102 × 67 × 44 mm) ist komplett 3D-druckbar. Bedient wird es am Gerät über 4 Tasten oder im Browser.
 
-**Version 1.9.0** · [Anleitung als PDF](docs/RetroRadio_Anleitung.pdf) · [Releases](../../releases)
+**Version 1.9.1** · [Anleitung als PDF](docs/RetroRadio_Anleitung.pdf) · [Releases](../../releases)
 
 ## Funktionen
 
@@ -12,7 +12,7 @@ Ein kleines Internetradio im Stil der 50er-Jahre mit ESP32-C3 SuperMini, 0,96"-O
 - **Großer Stream-Puffer** (bis 64 KB ≈ 4 s): puffert vor dem Start vor und überbrückt WLAN-Aussetzer von mehreren Sekunden
 - Bedienung über die 4 Tasten des Display-Moduls (^ v # \*)
 - **Einrichtung per Handy:** Hotspot „RetroRadio-Setup“ mit Einrichtungsseite, alternativ WLAN-Eingabe per Tasten
-- **6 Anzeigen** für den Radio-Bildschirm: Klassisch, Große Uhr, VU-Meter, Equalizer, Zeichenregen, Snake
+- **5 Anzeigen** für den Radio-Bildschirm: Klassisch, VU-Meter, Equalizer, Oszilloskop, Welle. Vier davon bewegen sich mit der Musik.
 - **Web-Oberfläche** mit Admin-Passwort: Sender bearbeiten, Lautstärke, Anzeige, An-/Auszeit, Schlaf-Timer, WLAN und Passwort ändern
 - **Updates ohne Kabel:** direkt aus der Arduino IDE über WLAN oder als .bin-Upload in der Web-Oberfläche
 - Kompaktes Retro-Gehäuse mit gelochtem Lautsprechergrill, Display-Fenster und **4 losen Tastenkappen**, Halterungen für alle Platinen, ohne Stützen druckbar
@@ -131,7 +131,7 @@ Hast du das WLAN per Tasten eingerichtet, erzeugt das Radio ein zufälliges Pass
 Oben stehen immer Senderanzeige, Start/Stopp und Lautstärke, darunter folgen Reiter:
 - **Sender:** Senderliste zum Antippen, WLAN-Signal und Puffer
 - **Liste:** Senderliste bearbeiten (hinzufügen, umbenennen, sortieren, löschen). Maximal 50 Sender, sie werden im Flash gespeichert.
-- **Anzeige:** Auswahl der 6 Anzeigen für den Radio-Bildschirm
+- **Anzeige:** Auswahl der 5 Anzeigen für den Radio-Bildschirm
 - **Zeiten:** **An- und Auszeit**, Schlaf-Timer, Standby. Zur Auszeit schaltet das Radio täglich entweder nur das Display ab oder geht ganz in Standby, zur Anzeit wieder an. Die Uhrzeit holt es sich per NTP aus dem Internet (Sommer-/Winterzeit automatisch). Bei abgeschaltetem Display schaltet ein Tastendruck es für 30 s ein.
 - **System:** Firmware-Update, WLAN ändern, Admin-Passwort ändern, Neustart. Für das Update die Datei `RetroRadio_<Version>_update.bin` aus den [Releases](../../releases) hochladen. Selbst kompiliert: in der Arduino-IDE *Sketch → Kompilierte Binärdatei exportieren* und die `RetroRadio.ino.bin` nehmen.
 - **Diagnose:** siehe unten
@@ -156,18 +156,17 @@ Halte ^ oder v gedrückt, um schnell durchzublättern. Im Standby weckt jede Tas
 
 ### Anzeigen
 
-![Die 6 Anzeigen](docs/Anzeigen.png)
+![Die 5 Anzeigen](docs/Anzeigen.png)
 
 Unter **Menü → Anzeige** oder in der Web-Oberfläche (Reiter **Anzeige**) wählst du, wie der Radio-Bildschirm aussieht:
 
 | Anzeige | Inhalt |
 |---|---|
 | **Klassisch** | Sendernummer, Lautstärke, WLAN, Sendername groß, Titel als Lauftext, Senderskala |
-| **Große Uhr** | Uhrzeit groß (per NTP), darüber der Sender, darunter der Titel |
 | **VU-Meter** | analoges Zeigerinstrument von −30 bis +3 dB, folgt dem echten Pegel der Musik |
 | **Equalizer** | 16 Pegelbalken mit Spitzenwert-Strichen, reagieren auf die Lautstärke der Musik |
-| **Zeichenregen** | fallende Zeichen, der Sender steht in einem Kasten in der Mitte |
-| **Snake** | eine Schlange fährt von selbst, frisst Punkte und wächst, darunter der Titel |
+| **Oszilloskop** | die echte Wellenform der Musik, live aus dem Audio-Ausgang. Das Bild steht still, weil es wie bei einem echten Oszilloskop auf den Nulldurchgang triggert. Leise Stellen werden automatisch verstärkt. |
+| **Welle** | drei überlagerte Sinuskurven, Höhe und Tempo folgen dem Pegel der Musik |
 
 Beim Senderwechsel erscheint immer kurz die klassische Ansicht mit der Skala. Die animierten Anzeigen laufen mit etwa 14 Bildern pro Sekunde. Der Pegel wird vor der Lautstärkeregelung gemessen, die Ausschläge sind also bei jeder Lautstärke gleich.
 
@@ -289,6 +288,7 @@ Bleibt ein Firmware-Update 30 Sekunden lang ohne neue Daten stehen, startet das 
 
 | Version | Änderungen |
 |---|---|
+| 1.9.1 | Anzeigen: Große Uhr, Zeichenregen und Snake entfernt, dafür Oszilloskop (echte Wellenform) und Welle (Sinuskurven, folgen der Musik) |
 | 1.9.0 | 6 Anzeigen für den Radio-Bildschirm (Klassisch, Große Uhr, VU-Meter, Equalizer, Zeichenregen, Snake), neuer Reiter „Anzeige“ und Menüpunkt „Anzeige“, Pegelmessung im Audio-Ausgang |
 | 1.8.1 | Reiter ließen sich nicht wählen, wenn der Browser noch das alte Stylesheet gespeichert hatte. Das Stylesheet wird jetzt mit der Version geladen. |
 | 1.8.0 | Web-Oberfläche mit Reitern; An- und Auszeit (Display aus oder Standby) mit Uhrzeit per NTP statt Helligkeitsregler; Update-Text korrigiert |
