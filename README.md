@@ -4,7 +4,7 @@
 
 Ein kleines Internetradio im Stil der 50er-Jahre mit ESP32-C3 SuperMini, 0,96"-OLED mit 4 Tasten, MAX98357A-Verstärker und 3-W-Lautsprecher. Das Gehäuse ist komplett 3D-druckbar. Bedient wird es am Gerät über 4 Tasten oder im Browser.
 
-**Version 1.4** · [Anleitung als PDF](docs/RetroRadio_Anleitung.pdf) · [Releases](../../releases)
+**Version 1.5** · [Anleitung als PDF](docs/RetroRadio_Anleitung.pdf) · [Releases](../../releases)
 
 ## Funktionen
 
@@ -12,7 +12,7 @@ Ein kleines Internetradio im Stil der 50er-Jahre mit ESP32-C3 SuperMini, 0,96"-O
 - Bedienung über die 4 Tasten des Display-Moduls (^ v # \*)
 - **Einrichtung per Handy:** Hotspot „RetroRadio-Setup“ mit Einrichtungsseite, alternativ WLAN-Eingabe per Tasten
 - **Web-Oberfläche** mit Admin-Passwort: Sender bearbeiten, Lautstärke, Helligkeit, Schlaf-Timer, WLAN und Passwort ändern
-- **Updates ohne Kabel:** aus der Arduino IDE über WLAN, als .bin-Upload in der Web-Oberfläche oder als signiertes Online-Update von GitHub
+- **Updates ohne Kabel:** direkt aus der Arduino IDE über WLAN oder als .bin-Upload in der Web-Oberfläche
 - Retro-Gehäuse mit Halterungen für alle Platinen (keine Klebe-Montage im Inneren), Beschriftungsrahmen und Schiebeblende vor dem Display
 - Steckbar verkabelt mit Dupont-Kabeln, ohne Lötarbeiten an Kabeln
 
@@ -20,7 +20,7 @@ Ein kleines Internetradio im Stil der 50er-Jahre mit ESP32-C3 SuperMini, 0,96"-O
 
 | Ordner | Inhalt |
 |---|---|
-| `RetroRadio/` | Arduino-Sketch: `RetroRadio.ino`, `webui.h`, `update_key.h`, `tools/release.py` |
+| `RetroRadio/` | Arduino-Sketch: `RetroRadio.ino` und `webui.h` |
 | `gehaeuse/` | Druckdateien (`.3mf`, `.stl`) und das parametrische Modell `retroradio_case.py` |
 | `docs/` | Anleitung als PDF, Steckplan, Zeichnungen, Screenshots |
 
@@ -76,7 +76,7 @@ MAX98357A: **GAIN** und **SD** nicht belegen (9 dB, Mono-Mix). Lautsprecher-Litz
    - USB CDC On Boot: **Enabled**
    - CPU Frequency: **160 MHz**
    - Partition Scheme: **Minimal SPIFFS (1.9MB APP with OTA/190KB SPIFFS)**. Das ist nötig für die Senderliste im Flash und für Updates über die Web-Oberfläche.
-4. Den Ordner `RetroRadio/` aus diesem Repository verwenden und darin `RetroRadio.ino` öffnen. Die Dateien `webui.h` und `update_key.h` müssen im selben Ordner liegen. Beim Download als ZIP von GitHub heißt der äußere Ordner `Internet-Radio-ESP32C3-main`, der Sketch liegt darin in `RetroRadio/`. Falls das Hochladen nicht startet: **BOOT** gedrückt halten, kurz **RST** drücken, dann BOOT loslassen.
+4. Den Ordner `RetroRadio/` aus diesem Repository verwenden und darin `RetroRadio.ino` öffnen. Die Datei `webui.h` muss im selben Ordner liegen. Beim Download als ZIP von GitHub heißt der äußere Ordner `Internet-Radio-ESP32C3-main`, der Sketch liegt darin in `RetroRadio/`. Falls das Hochladen nicht startet: **BOOT** gedrückt halten, kurz **RST** drücken, dann BOOT loslassen.
 
 Die bekannte Bibliothek *ESP32-audioI2S* funktioniert nicht auf dem ESP32-C3, weil er nur einen Kern hat. Deshalb verwendet der Code *ESP8266Audio* mit dem Helix-MP3-Decoder.
 
@@ -126,7 +126,7 @@ Die Tasten am Modul sind von oben nach unten mit **^ v # \*** bedruckt. Im Radio
 
 Halte ^ oder v gedrückt, um schnell durchzublättern. Im Standby weckt jede Taste das Radio wieder auf.
 
-**Menü:** Senderliste · WLAN per Handy · WLAN per Tasten · Helligkeit · Schlaf-Timer (15/30/60/90 min) · Update · Info (Web-Adresse, Login, Signal) · Standby
+**Menü:** Senderliste · WLAN per Handy · WLAN per Tasten · Helligkeit · Schlaf-Timer (15/30/60/90 min) · Info (Web-Adresse, Login, Signal) · Standby
 
 **Erster Start:** siehe *Einrichtung per Handy*. Ohne Handy drückst du auf dem Hotspot-Bildschirm **OK**. Dann wählst du dein Netz mit den Tasten aus und gibst das Passwort Zeichen für Zeichen ein, mit **OK lang** verbindest du. WLAN-Daten, Sender, Lautstärke und Helligkeit bleiben auch nach dem Ausschalten gespeichert.
 
@@ -145,40 +145,7 @@ Hinweise:
 - Senderliste, WLAN-Daten und Einstellungen bleiben beim Update erhalten.
 - Während der Einrichtung per Hotspot ist das WLAN-Update aus Sicherheitsgründen aus.
 
-Ohne Arduino IDE geht es weiterhin über die **Web-Oberfläche** (.bin-Datei hochladen) oder über die **Online-Updates** unten.
-
-## Online-Updates
-
-Das Radio holt neue Firmware-Versionen selbst aus dem Internet. Es prüft **einmal täglich** (und 1 Minute nach dem Start) eine kleine Manifest-Datei. Gibt es eine neuere Version, zeigt es **„UPD“** im Display und in der Web-Oberfläche an. Installiert wird auf Knopfdruck oder auf Wunsch automatisch.
-
-**So läuft ein Update ab:** Das Radio lädt die Firmware per HTTPS, prüft die **SHA-256-Prüfsumme** und die **digitale Signatur** und schreibt sie in den zweiten Programmspeicher. Erst wenn alles stimmt, startet es neu. Schlägt etwas fehl (Abbruch, falsche Prüfsumme, falsche Signatur), bleibt die alte Firmware unverändert und das Radio spielt weiter.
-
-### Einmalig einrichten
-
-1. Python installieren, dann im Sketch-Ordner `RetroRadio/`: `pip install cryptography`
-2. **Schlüssel erzeugen:** `python tools/release.py keygen`
-   - schreibt den öffentlichen Schlüssel nach `update_key.h`
-   - legt den **privaten Schlüssel** `tools/update_private_key.pem` an. **Gut sichern und nie veröffentlichen.** Wer ihn hat, kann Firmware für dein Radio signieren. Geht er verloren, nimmt das Radio keine Online-Updates mehr an, bis du es einmal per USB oder Web-Upload neu flashst.
-3. Sketch neu kompilieren und **einmal per USB oder Web-Upload flashen**. Erst dann kennt das Radio den Schlüssel.
-4. Für eigene Releases ein GitHub-Repository verwenden (z. B. einen Fork dieses Repositorys). Es darf öffentlich sein, die `.gitignore` hält den privaten Schlüssel heraus.
-5. In der Web-Oberfläche unter **Online-Update** als Adresse eintragen:
-   `https://github.com/smo0601-collab/Internet-Radio-ESP32C3/releases/latest/download/manifest.json`
-   Dann **Speichern**. Wahlweise „automatisch installieren“ anhaken. Das Radio installiert dann nur, wenn es gerade still ist (Standby oder gestoppt), und bleibt danach still.
-
-### Neue Version veröffentlichen
-
-1. In `RetroRadio.ino` die Versionsnummer erhöhen, z. B. `#define FW_VERSION "1.4"`.
-2. Arduino-IDE: **Sketch → Kompilierte Binärdatei exportieren**.
-3. `python tools/release.py build --url-base https://github.com/smo0601-collab/Internet-Radio-ESP32C3/releases/latest/download/ --notes "Was ist neu"`
-   Das legt im Ordner `release/` die Dateien **RetroRadio.bin** und **manifest.json** an.
-4. Bei GitHub: **Releases → Draft a new release**, Tag z. B. `v1.4`, beide Dateien als Anhang hochladen und **Publish release**.
-5. Fertig. Die Radios melden die neue Version spätestens am nächsten Tag. Sofort geht es mit **Jetzt prüfen** in der Web-Oberfläche oder **Menü → Update → #**. Installieren kannst du dann mit dem Knopf in der Web-Oberfläche oder mit **# lang** am Radio.
-
-Statt GitHub geht jeder Webserver: `manifest.json` und `RetroRadio.bin` in denselben Ordner legen und `--url-base` auf diesen Ordner setzen.
-
-> **Ohne Schlüssel:** Ist `update_key.h` leer (Auslieferungszustand), prüft das Radio nur die SHA-256-Prüfsumme aus dem Manifest. Das schützt vor kaputten Downloads, aber nicht vor absichtlich untergeschobener Firmware. Richte deshalb besser den Schlüssel ein.
->
-> **Zur Verbindung:** Das Radio nutzt HTTPS, prüft aber das Server-Zertifikat nicht, weil sich die Zertifikate von GitHub regelmäßig ändern. Die Echtheit der Firmware sichert stattdessen die Signatur.
+Ohne Arduino IDE geht es auch über die **Web-Oberfläche**: in der IDE *Sketch → Kompilierte Binärdatei exportieren* und die `RetroRadio.ino.bin` unter **Firmware-Update** hochladen.
 
 ## Gehäuse drucken
 
@@ -252,7 +219,7 @@ Die Auflagen unter ESP (2 mm) und Verstärker (3 mm) liegen nur in der Mitte. Di
 
 - **Hotspot „RetroRadio-Setup“ erscheint nicht:** Menü → WLAN per Handy wählen. Manche Handys verbinden sich erst, wenn man „ohne Internet verbunden bleiben“ bestätigt.
 - **retroradio.local geht nicht:** die IP-Adresse aus Menü → Info verwenden.
-- **Online-Update: „Server nicht erreichbar“:** Adresse prüfen (im Browser öffnen, dort muss die manifest.json erscheinen). **„Signatur ungültig“:** Das Release wurde mit einem anderen Schlüssel signiert als dem im Radio. **„zu groß / Partition?“:** Partitionsschema muss „Minimal SPIFFS (… with OTA …)“ sein.
+- **WLAN-Update bricht ab:** „No response from device“ → Windows-Firewall für die Arduino IDE in privaten Netzwerken freigeben. „Partition zu klein?“ → Partitionsschema muss „Minimal SPIFFS (… with OTA …)“ sein.
 - **Senderliste wird nicht gespeichert / „LittleFS nicht verfügbar“ im Serial-Monitor:** falsches Partitionsschema. Mit „Minimal SPIFFS (… with OTA …)“ neu flashen.
 
 - **Kein Ton, Display ok:** BCLK/LRC/DIN vertauscht? Hat VIN am MAX98357A 5 V? Im Serial-Monitor (115200) sollte „läuft“ erscheinen.
@@ -264,8 +231,9 @@ Die Auflagen unter ESP (2 mm) und Verstärker (3 mm) liegen nur in der Mitte. Di
 
 | Version | Änderungen |
 |---|---|
+| 1.5 | Online-Updates aus dem Internet entfernt, Updates nur noch per WLAN aus der Arduino IDE oder per Web-Upload |
 | 1.4 | Update über WLAN direkt aus der Arduino IDE (Netzwerk-Port, Admin-Passwort) |
-| 1.3 | Signierte Online-Updates (Manifest + SHA-256 + Signatur) |
+| 1.3 | Signierte Online-Updates (in 1.5 wieder entfernt) |
 | 1.2 | Tastenbelegung passend zum Modul (^ lauter, v leiser, # OK, \* Menü) |
 | 1.1 | Einrichtung per Handy-Hotspot, Web-Oberfläche mit Admin-Passwort, Senderliste im Flash, Firmware-Upload per Web |
 | 1.0 | Erste Version: Webradio, 4-Tasten-Bedienung, WLAN-Eingabe per Tasten |

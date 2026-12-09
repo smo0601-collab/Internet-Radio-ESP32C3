@@ -33,9 +33,6 @@
     Das Radio öffnet das WLAN "RetroRadio-Setup". Handy verbinden, die Seite
     öffnet sich von selbst (sonst http://192.168.4.1). Dort WLAN und
     Admin-Passwort eintragen.
-  Online-Update: Das Radio prüft einmal täglich eine Manifest-Datei (z. B. in
-    einem GitHub-Release) und installiert neue Versionen auf Wunsch selbst.
-    Adresse in der Web-Oberfläche eintragen, Release mit tools/release.py bauen.
   Update aus der Arduino-IDE über WLAN (ohne USB-Kabel):
     Werkzeuge -> Port -> Netzwerk-Ports -> "retroradio at 192.168.x.x" wählen,
     dann normal hochladen. Passwort = Admin-Passwort der Web-Oberfläche.
@@ -56,28 +53,14 @@
 #include <ArduinoOTA.h>
 #include <LittleFS.h>
 #include <vector>
-#include <HTTPClient.h>
-#include <WiFiClientSecure.h>
-#include <memory>
-#include "mbedtls/sha256.h"
-#include "mbedtls/pk.h"
-#include "mbedtls/base64.h"
 #include "webui.h"
-// Öffentlicher Schlüssel für signierte Online-Updates (optional).
-// Fehlt update_key.h im Sketch-Ordner, gilt ein leerer Schlüssel:
-// Online-Updates werden dann nur per SHA-256-Prüfsumme kontrolliert.
-#if __has_include("update_key.h")
-#include "update_key.h"
-#else
-static const char UPDATE_PUBKEY[] = "";
-#endif
 
 #include "AudioFileSourceICYStream.h"
 #include "AudioFileSourceBuffer.h"
 #include "AudioGeneratorMP3a.h"   // Helix-MP3-Decoder (schneller als libmad)
 #include "AudioOutputI2S.h"
 
-#define FW_VERSION "1.4"
+#define FW_VERSION "1.5"
 
 // =========================== PINBELEGUNG ===================================
 // Optimiert für Dupont-Steckkabel am ESP32-C3 SuperMini (Stiftleisten nach oben):
@@ -152,12 +135,6 @@ SemaphoreHandle_t stMutex;               // schützt "stations" gegen den Audio-
 #define MDNS_NAME      "retroradio"
 #define ADMIN_USER     "admin"
 
-// Online-Update: Standard-Adresse der Manifest-Datei (kann in der Web-Oberfläche
-// geändert werden), z. B.
-// "https://github.com/DEINNAME/RetroRadio/releases/latest/download/manifest.json"
-#define UPDATE_URL_DEFAULT ""
-#define UPD_CHECK_MS       (24UL * 3600UL * 1000UL)   // täglich prüfen
-
 // =========================== EINSTELLUNGEN =================================
 #define VOL_MAX          20
 #define VOL_DEFAULT      8
@@ -182,12 +159,6 @@ String   portalNetsJson = "[]";
 bool     adminIsCustom = false;   // Admin-Passwort selbst festgelegt?
 bool     wantPlay      = false;   // soll gerade Musik laufen?
 uint32_t portalSince   = 0;
-
-// Online-Update
-String   updUrl, updAvail, updNotes, updBinUrl, updSha, updSig, updMsg;
-bool     updAuto = false, updCheckReq = false, updInstallReq = false, updAutoTried = false;
-bool     updWasPlaying = true;
-uint32_t updNextCheck = 0;
 
 // ===========================================================================
 U8G2_SSD1306_128X64_NONAME_F_HW_I2C u8g2(U8G2_R0, U8X8_PIN_NONE);
@@ -421,7 +392,7 @@ static bool pollKeys(KeyEvent &e) {
 //                                ANZEIGE / UI
 // ===========================================================================
 enum Screen : uint8_t { SCR_RADIO, SCR_MENU, SCR_STATIONS, SCR_WIFI_SCAN,
-                        SCR_WIFI_PASS, SCR_CONTRAST, SCR_SLEEP, SCR_INFO, SCR_PORTAL, SCR_UPDATE };
+                        SCR_WIFI_PASS, SCR_CONTRAST, SCR_SLEEP, SCR_INFO, SCR_PORTAL };
 Screen screen = SCR_RADIO;
 bool   dirty  = true;
 
@@ -449,8 +420,8 @@ const char CHARSET[] =
 const int CHARSET_LEN = sizeof(CHARSET) - 1;
 
 const char *MENU_ITEMS[] = { "Senderliste", "WLAN per Handy", "WLAN per Tasten",
-                             "Helligkeit", "Schlaf-Timer", "Update", "Info", "Standby" };
-const int MENU_N = 8;
+                             "Helligkeit", "Schlaf-Timer", "Info", "Standby" };
+const int MENU_N = 7;
 
 // ------------------------------------------------------------------------
 static void drawWifiIcon(int x, int y) {               // y = Unterkante
@@ -500,7 +471,6 @@ static void drawRadio() {
   u8g2.setFont(u8g2_font_6x12_t_symbols);
   u8g2.drawUTF8(40, 9, st);
   if (sleepAt) { u8g2.setFont(u8g2_font_4x6_tf); u8g2.drawStr(52, 7, "Zz"); }
-  if (updAvail.length()) { u8g2.setFont(u8g2_font_4x6_tf); u8g2.drawStr(62, 7, "UPD"); }
   u8g2.setFont(u8g2_font_6x10_tf);
   char v[8]; snprintf(v, sizeof(v), "%d", volume);
   u8g2.drawStr(102 - u8g2.getStrWidth(v), 8, v);
@@ -611,30 +581,6 @@ static void drawInfo() {
   snprintf(b, sizeof(b), "%d dBm  v" FW_VERSION, WiFi.RSSI());             u8g2.drawStr(0, 56, b);
 }
 
-static void drawUpdate() {
-  drawHeader("Online-Update");
-  u8g2.setFont(u8g2_font_5x7_tf);
-  u8g2.drawStr(0, 21, "Installiert: v" FW_VERSION);
-  char b[40];
-  if (updAvail.length()) {
-    snprintf(b, sizeof(b), "Neu: v%s", updAvail.c_str());
-    u8g2.setFont(u8g2_font_6x10_tf);
-    u8g2.drawStr(0, 33, b);
-    u8g2.setFont(u8g2_font_5x7_tf);
-  } else if (!updUrl.length()) {
-    u8g2.drawStr(0, 31, "Keine Adresse.");
-    u8g2.drawStr(0, 40, "Im Web eintragen.");
-  } else {
-    String m = updMsg.length() ? updMsg : String("Noch nicht geprueft");
-    if (m.length() > 25) m = m.substring(0, 25);
-    u8g2.drawUTF8(0, 32, m.c_str());
-  }
-  u8g2.setFont(u8g2_font_4x6_tf);
-  u8g2.drawStr(0, 54, updAvail.length() ? "#: pruefen   # lang: installieren"
-                                        : "#: jetzt pruefen");
-  u8g2.drawStr(0, 63, "*: zurueck");
-}
-
 static void drawPortal() {
   drawHeader("WLAN per Handy");
   u8g2.setFont(u8g2_font_5x7_tf);
@@ -678,7 +624,6 @@ static void render() {
     case SCR_SLEEP:     drawList("Schlaf-Timer", 5, sleepItem, -1); break;
     case SCR_INFO:      drawInfo(); break;
     case SCR_PORTAL:    drawPortal(); break;
-    case SCR_UPDATE:    drawUpdate(); break;
   }
   u8g2.sendBuffer();
 }
@@ -1046,7 +991,6 @@ static void handleStatus() {
   j += ",\"rssi\":"    + String(WiFi.RSSI());
   j += ",\"ip\":\""    + WiFi.localIP().toString() + "\"";
   j += ",\"heap\":"    + String(ESP.getFreeHeap());
-  j += ",\"upd\":\""    + jsonEsc(updAvail) + "\"";
   j += ",\"ver\":\"" FW_VERSION "\"}";
   server.send(200, "application/json", j);
 }
@@ -1193,272 +1137,6 @@ static void handleNotFound() {
   server.send(404, TXT, "Nicht gefunden");
 }
 
-// ===========================================================================
-//                     ONLINE-UPDATE (Manifest + Firmware aus dem Netz)
-// ===========================================================================
-// Manifest (JSON), z. B. als Asset in einem GitHub-Release:
-//   {"version":"1.4","url":"https://…/RetroRadio.bin","size":123456,
-//    "sha256":"<64 hex>","sig":"<Base64, ECDSA-P256 über SHA-256>","notes":"…"}
-// Erzeugt wird es mit tools/release.py. Die Transportverschlüsselung (HTTPS)
-// prüft kein Zertifikat; die Echtheit sichern SHA-256 und – wenn ein Schlüssel
-// in update_key.h steht – die Signatur.
-
-// Versionen vergleichen ("1.10" > "1.9")
-static int verCmp(const String &a, const String &b) {
-  int i = 0, j = 0;
-  while (i < (int)a.length() || j < (int)b.length()) {
-    while (i < (int)a.length() && !isdigit((unsigned char)a[i])) i++;   // "v", "." überspringen
-    while (j < (int)b.length() && !isdigit((unsigned char)b[j])) j++;
-    long x = 0, y = 0;
-    while (i < (int)a.length() && isdigit((unsigned char)a[i])) x = x * 10 + (a[i++] - '0');
-    while (j < (int)b.length() && isdigit((unsigned char)b[j])) y = y * 10 + (b[j++] - '0');
-    if (x != y) return x < y ? -1 : 1;
-  }
-  return 0;
-}
-
-// Einfacher JSON-Leser für flache Objekte
-static String jsonStr(const String &j, const char *key) {
-  String k = String("\"") + key + "\"";
-  int p = j.indexOf(k);
-  if (p < 0) return "";
-  p = j.indexOf(':', p + k.length());
-  if (p < 0) return "";
-  p++;
-  while (p < (int)j.length() && (j[p] == ' ' || j[p] == '\n' || j[p] == '\r' || j[p] == '\t')) p++;
-  String out;
-  if (p < (int)j.length() && j[p] == '"') {
-    for (p++; p < (int)j.length() && j[p] != '"'; p++) {
-      if (j[p] == '\\' && p + 1 < (int)j.length()) {
-        char c = j[++p];
-        out += c == 'n' ? '\n' : c == 't' ? ' ' : c;
-      } else out += j[p];
-    }
-  } else {
-    while (p < (int)j.length() && j[p] != ',' && j[p] != '}' && j[p] != ' ') out += j[p++];
-  }
-  return out;
-}
-
-static bool httpBegin(HTTPClient &http, std::unique_ptr<WiFiClient> &plain,
-                      std::unique_ptr<WiFiClientSecure> &secure, const String &url) {
-  bool ok;
-  if (url.startsWith("https://")) {
-    secure.reset(new WiFiClientSecure());
-    secure->setInsecure();                    // Echtheit: SHA-256 + Signatur
-    ok = http.begin(*secure, url);
-  } else {
-    plain.reset(new WiFiClient());
-    ok = http.begin(*plain, url);
-  }
-  http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);   // GitHub leitet um
-  http.setTimeout(15000);
-  http.setUserAgent("RetroRadio/" FW_VERSION);
-  return ok;
-}
-
-static bool checkForUpdate() {
-  updMsg = "";
-  if (!updUrl.length()) { updMsg = "Keine Update-Adresse eingetragen"; return false; }
-  if (WiFi.status() != WL_CONNECTED) { updMsg = "Kein WLAN"; return false; }
-  HTTPClient http;
-  std::unique_ptr<WiFiClient> pc;
-  std::unique_ptr<WiFiClientSecure> sc;
-  if (!httpBegin(http, pc, sc, updUrl)) { updMsg = "Adresse ung\xC3\xBCltig"; return false; }
-  int code = http.GET();
-  if (code != 200) {
-    updMsg = code < 0 ? "Server nicht erreichbar" : "Manifest: HTTP " + String(code);
-    http.end();
-    return false;
-  }
-  String j = http.getString();
-  http.end();
-  String v = jsonStr(j, "version"), u = jsonStr(j, "url");
-  if (!v.length() || !u.length()) { updMsg = "Manifest unvollst\xC3\xA4ndig"; return false; }
-  updBinUrl = u;
-  updSha    = jsonStr(j, "sha256");
-  updSig    = jsonStr(j, "sig");
-  updNotes  = jsonStr(j, "notes");
-  updSha.toLowerCase();
-  if (verCmp(v, FW_VERSION) > 0) { updAvail = v; updMsg = "Version " + v + " verf\xC3\xBCgbar"; }
-  else                           { updAvail = ""; updMsg = "Aktuell (v" FW_VERSION ")"; }
-  Serial.printf("[Update] %s\n", updMsg.c_str());
-  dirty = true;
-  return true;
-}
-
-// Ziel für HTTPClient::writeToStream: schreibt in den Flash und rechnet SHA-256 mit
-class UpdateSink : public Stream {
- public:
-  mbedtls_sha256_context sha;
-  size_t total = 0, done = 0;
-  bool   failed = false;
-  int    lastPct = -1;
-  UpdateSink()  { mbedtls_sha256_init(&sha); mbedtls_sha256_starts(&sha, 0); }
-  ~UpdateSink() { mbedtls_sha256_free(&sha); }
-  size_t write(const uint8_t *b, size_t n) override {
-    if (failed) return 0;
-    mbedtls_sha256_update(&sha, b, n);
-    if (Update.write((uint8_t *)b, n) != n) { failed = true; return 0; }
-    done += n;
-    int pct = total ? (int)(done * 100 / total) : -1;
-    if (pct >= 0 && pct / 5 != lastPct / 5) {
-      lastPct = pct;
-      char t[16]; snprintf(t, sizeof(t), "%d %%", pct);
-      message("Lade Update ...", t);
-    }
-    return n;
-  }
-  size_t write(uint8_t c) override { return write(&c, 1); }
-  int available() override { return 0; }
-  int read() override { return -1; }
-  int peek() override { return -1; }
-  void flush() {}
-};
-
-static void updateFailed(const String &why) {
-  updMsg = "Fehler: " + why;
-  Serial.printf("[Update] %s\n", updMsg.c_str());
-  otaRunning = false;
-  message("Update fehlgeschlagen", why.c_str());
-  delay(2500);
-  dirty = true;
-  if (standby) u8g2.setPowerSave(1);
-  else if (updWasPlaying) { screen = SCR_RADIO; playStation(curStation); }
-}
-
-static void installUpdate() {
-  if (!updAvail.length() || !updBinUrl.length()) { updMsg = "Kein Update verf\xC3\xBCgbar"; return; }
-  if (updSha.length() != 64) { updateFailed("Manifest ohne SHA-256"); return; }
-  bool needSig = strlen(UPDATE_PUBKEY) > 0;
-  uint8_t sig[160];
-  size_t  sigLen = 0;
-  if (needSig && (mbedtls_base64_decode(sig, sizeof(sig), &sigLen,
-                                        (const uint8_t *)updSig.c_str(), updSig.length()) != 0 || !sigLen)) {
-    updateFailed("Signatur fehlt");
-    return;
-  }
-
-  // Radio anhalten, damit Speicher und Rechenzeit frei sind
-  updWasPlaying = wantPlay && !standby;
-  audioSend(CMD_STOP);
-  wantPlay   = false;
-  otaRunning = true;
-  if (standby) { u8g2.setPowerSave(0); }
-  message("Online-Update", ("v" + updAvail).c_str());
-  delay(600);
-  Serial.printf("[Update] Lade %s (Heap %u)\n", updBinUrl.c_str(), ESP.getFreeHeap());
-
-  HTTPClient http;
-  std::unique_ptr<WiFiClient> pc;
-  std::unique_ptr<WiFiClientSecure> sc;
-  if (!httpBegin(http, pc, sc, updBinUrl)) { updateFailed("Adresse ung\xC3\xBCltig"); return; }
-  int code = http.GET();
-  if (code != 200) { http.end(); updateFailed(code < 0 ? String("nicht erreichbar") : "HTTP " + String(code)); return; }
-  int len = http.getSize();
-  if (!Update.begin(len > 0 ? (size_t)len : UPDATE_SIZE_UNKNOWN)) {
-    http.end(); updateFailed("zu gro\xC3\x9F / Partition?"); return;
-  }
-  UpdateSink sink;
-  sink.total = len > 0 ? len : 0;
-  int written = http.writeToStream(&sink);
-  http.end();
-  if (written <= 0 || sink.failed || (len > 0 && (int)sink.done != len)) {
-    Update.abort(); updateFailed("Download abgebrochen"); return;
-  }
-
-  // Prüfsumme
-  uint8_t hash[32];
-  mbedtls_sha256_finish(&sink.sha, hash);
-  char hex[65];
-  for (int i = 0; i < 32; i++) sprintf(hex + i * 2, "%02x", hash[i]);
-  if (updSha != hex) { Update.abort(); updateFailed("Pr\xC3\xBC" "fsumme falsch"); return; }
-
-  // Signatur (ECDSA P-256 über den SHA-256 der Firmware)
-  if (needSig) {
-    mbedtls_pk_context pk;
-    mbedtls_pk_init(&pk);
-    int r = mbedtls_pk_parse_public_key(&pk, (const unsigned char *)UPDATE_PUBKEY, strlen(UPDATE_PUBKEY) + 1);
-    if (r == 0) r = mbedtls_pk_verify(&pk, MBEDTLS_MD_SHA256, hash, sizeof(hash), sig, sigLen);
-    mbedtls_pk_free(&pk);
-    if (r != 0) { Update.abort(); updateFailed("Signatur ung\xC3\xBCltig"); return; }
-  }
-
-  if (!Update.end(true)) { updateFailed("Flash-Fehler"); return; }
-  Serial.println("[Update] erfolgreich, Neustart");
-  prefs.putBool("bootSb", !updWasPlaying);         // nach dem Neustart wieder still, wenn vorher still
-  message("Update fertig", ("v" + updAvail + " - Neustart").c_str());
-  delay(1500);
-  ESP.restart();
-}
-
-static void loadUpdateSettings() {
-  updUrl  = prefs.getString("updUrl", UPDATE_URL_DEFAULT);
-  updAuto = prefs.getBool("updAuto", false);
-  updNextCheck = millis() + 60000;                 // erste Prüfung 1 min nach dem Start
-}
-
-// Aufruf aus loop()
-static void updateTick(uint32_t now) {
-  if (portalActive || otaRunning) return;
-  bool due = updUrl.length() && WiFi.status() == WL_CONNECTED && (int32_t)(now - updNextCheck) >= 0;
-  if (updCheckReq || due) {
-    updCheckReq  = false;
-    updNextCheck = now + UPD_CHECK_MS;
-    checkForUpdate();
-  }
-  // Automatisch installieren, aber nur wenn gerade keine Musik läuft
-  if (updAuto && updAvail.length() && !updAutoTried && (standby || !wantPlay)) {
-    updAutoTried = true;
-    updInstallReq = true;
-  }
-  if (updInstallReq) {
-    updInstallReq = false;
-    installUpdate();
-  }
-}
-
-static void handleUpdateGet() {
-  if (!checkAuth()) return;
-  String j = "{\"cur\":\"" FW_VERSION "\"";
-  j += ",\"avail\":\"" + jsonEsc(updAvail) + "\"";
-  j += ",\"notes\":\"" + jsonEsc(updNotes) + "\"";
-  j += ",\"url\":\""   + jsonEsc(updUrl) + "\"";
-  j += ",\"auto\":"    + String(updAuto ? "true" : "false");
-  j += ",\"signed\":"  + String(strlen(UPDATE_PUBKEY) ? "true" : "false");
-  j += ",\"msg\":\""   + jsonEsc(updMsg) + "\"}";
-  server.send(200, "application/json", j);
-}
-
-static void handleUpdatePost() {
-  if (!checkAuth()) return;
-  String a = server.arg("action");
-  if (a == "save") {
-    String u = server.arg("url");
-    u.trim();
-    if (u.length() && !u.startsWith("http://") && !u.startsWith("https://")) {
-      server.send(400, TXT, "Adresse muss mit http:// oder https:// beginnen");
-      return;
-    }
-    updUrl  = u;
-    updAuto = server.arg("auto") == "1";
-    prefs.putString("updUrl", updUrl);
-    prefs.putBool("updAuto", updAuto);
-    updAvail = ""; updMsg = ""; updAutoTried = false;
-    server.send(200, TXT, "Gespeichert");
-  } else if (a == "check") {
-    checkForUpdate();
-    updAutoTried = false;
-    server.send(200, TXT, updMsg);
-  } else if (a == "install") {
-    if (!updAvail.length()) { server.send(400, TXT, "Kein Update verf\xC3\xBCgbar"); return; }
-    server.send(200, TXT, "Update auf v" + updAvail + " wird installiert. Das Radio startet danach neu (ca. 1 Minute).");
-    updInstallReq = true;
-  } else {
-    server.send(400, TXT, "Unbekannte Aktion");
-  }
-}
-
 static void setupWeb() {
   server.on("/",             HTTP_GET,  handleRoot);
   server.on("/s.css",        HTTP_GET,  handleCss);
@@ -1472,8 +1150,6 @@ static void setupWeb() {
   server.on("/api/admin",    HTTP_POST, handleAdminPost);
   server.on("/api/restart",  HTTP_POST, handleRestart);
   server.on("/update",       HTTP_POST, handleUpdateDone, handleUpdateUpload);
-  server.on("/api/update",   HTTP_GET,  handleUpdateGet);
-  server.on("/api/update",   HTTP_POST, handleUpdatePost);
   server.onNotFound(handleNotFound);
   server.begin();
 }
@@ -1529,9 +1205,8 @@ static void handleKey(const KeyEvent &e) {
           case 2: openWifiSetup(); break;
           case 3: screen = SCR_CONTRAST; break;
           case 4: screen = SCR_SLEEP; listSel = sleepSel; listTop = 0; break;
-          case 5: screen = SCR_UPDATE; break;
-          case 6: screen = SCR_INFO; break;
-          case 7: screen = SCR_RADIO; enterStandby(true); break;
+          case 5: screen = SCR_INFO; break;
+          case 6: screen = SCR_RADIO; enterStandby(true); break;
         }
       }
       break;
@@ -1598,15 +1273,6 @@ static void handleKey(const KeyEvent &e) {
       if (e.key == K_OK || e.key == K_MENU) { screen = SCR_MENU; listSel = menuSel; }
       break;
 
-    case SCR_UPDATE:
-      if (e.key == K_OK && e.ev == EV_SHORT) {
-        message("Pruefe Update ...", "");
-        checkForUpdate();
-      }
-      if (e.key == K_OK && e.ev == EV_LONG && updAvail.length()) updInstallReq = true;
-      if (e.key == K_MENU) { screen = SCR_MENU; listSel = menuSel; }
-      break;
-
     case SCR_PORTAL:
       if (e.key == K_OK && e.ev == EV_SHORT) { stopPortal(); startWifiScan(); }
       if (e.key == K_MENU && e.ev == EV_SHORT) {
@@ -1641,10 +1307,9 @@ void setup() {
 
   prefs.begin("radio", false);
   stMutex = xSemaphoreCreateMutex();
-  if (!LittleFS.begin(true)) Serial.println("[FS] LittleFS nicht verfÃ¼gbar (Partitionsschema?)");
+  if (!LittleFS.begin(true)) Serial.println("[FS] LittleFS nicht verf\xC3\xBCgbar (Partitionsschema?)");
   loadStations();
   initAdminPass();
-  loadUpdateSettings();
   curStation = constrain(prefs.getInt("station", 0), 0, NUM_STATIONS - 1);
   volume     = constrain(prefs.getInt("volume", VOL_DEFAULT), 0, VOL_MAX);
   contrast   = constrain(prefs.getInt("contrast", 200), 0, 255);
@@ -1690,7 +1355,6 @@ void loop() {
   if (portalActive) dns.processNextRequest();
   if (restartAt && (int32_t)(now - restartAt) >= 0) { delay(100); ESP.restart(); }
   if (otaRunning) { delay(1); return; }            // während des Updates nichts anderes tun
-  updateTick(now);
 
   // Hotspot läuft lange ohne Besucher, aber ein WLAN ist gespeichert
   // (z. B. Router war beim Einschalten aus): erneut verbinden versuchen

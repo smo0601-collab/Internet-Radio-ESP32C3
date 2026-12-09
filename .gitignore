@@ -1,7 +1,3 @@
-# Niemals veröffentlichen: privater Signaturschlüssel
-**/tools/update_private_key.pem
-*.pem
 # Build-Ausgaben
 **/build/
-**/release/
 __pycache__/

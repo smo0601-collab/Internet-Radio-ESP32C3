@@ -102,19 +102,8 @@ const char MAIN_HTML[] = R"HTML(<!DOCTYPE html><html lang="de"><head><meta chars
 <button style="margin-top:10px" onclick="if(ap1.value!==ap2.value){am.textContent='Stimmen nicht Ã¼berein';return}post('/api/admin','pass='+enc(ap1.value),'am')">&Auml;ndern</button>
 <div class="msg" id="am"></div></div>
 
-<div class="card"><h2>Online-Update</h2>
-<p id="uv" class="small"></p>
-<div class="dial" id="ub" style="min-height:0;display:none"></div>
-<label>Adresse der Manifest-Datei</label>
-<input id="uu" placeholder="https://github.com/NAME/REPO/releases/latest/download/manifest.json">
-<label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="ua" style="width:auto"> automatisch installieren (nur wenn das Radio still ist)</label>
-<div class="row" style="margin-top:8px"><button class="alt" onclick="updSave()">Speichern</button><button class="alt" onclick="updAct('check')">Jetzt pr&uuml;fen</button>
-<button id="ui" onclick="if(confirm('Update jetzt installieren? Das Radio startet danach neu.'))updAct('install')" style="display:none">Installieren</button></div>
-<div class="msg" id="umsg"></div>
-<p class="small" id="usig"></p></div>
-
-<div class="card"><h2>Firmware-Datei hochladen</h2>
-<p class="small">In der Arduino-IDE: Sketch &rarr; Kompilierte Bin&auml;rdatei exportieren, dann die <b>RetroRadio.ino.bin</b> hier hochladen.</p>
+<div class="card"><h2>Firmware-Update</h2>
+<p class="small">Am einfachsten direkt aus der Arduino-IDE &uuml;ber WLAN (Port &bdquo;retroradio&ldquo;). Alternativ: Sketch &rarr; Kompilierte Bin&auml;rdatei exportieren und die <b>RetroRadio.ino.bin</b> hier hochladen.</p>
 <input type="file" id="fw" accept=".bin"><button style="margin-top:8px" onclick="upd()">Hochladen</button>
 <div class="msg" id="um"></div>
 <div class="row" style="margin-top:14px"><button class="bad" onclick="if(confirm('Neu starten?'))post('/api/restart','','um')">Neu starten</button></div></div>
@@ -151,17 +140,5 @@ function upd(){let f=$('fw').files[0];if(!f){$('um').textContent='Bitte Datei wÃ
  let fd=new FormData();fd.append('fw',f,f.name);let x=new XMLHttpRequest();x.open('POST','/update');
  x.upload.onprogress=e=>$('um').textContent='Hochladen ... '+Math.round(e.loaded*100/e.total)+' %';
  x.onload=()=>$('um').textContent=x.responseText;x.onerror=()=>$('um').textContent='Fehler beim Hochladen';x.send(fd)}
-function loadUpd(){fetch('/api/update').then(r=>r.json()).then(u=>{
- $('uv').textContent='Installiert: v'+u.cur+(u.avail?'  \u00b7  verf\u00fcgbar: v'+u.avail:'');
- if(document.activeElement!==$('uu'))$('uu').value=u.url;$('ua').checked=u.auto;
- $('ui').style.display=u.avail?'':'none';
- $('ub').style.display=u.avail?'':'none';$('ub').textContent=u.avail?('Neu in v'+u.avail+(u.notes?': '+u.notes:'')):'';
- $('umsg').textContent=u.msg||'';
- $('usig').textContent=u.signed?'Updates werden nur mit g\u00fcltiger Signatur installiert.':'Hinweis: kein Signatur-Schl\u00fcssel im Radio, gepr\u00fcft wird nur die SHA-256-Pr\u00fcfsumme (siehe Anleitung).'})}
-function updSave(){fetch('/api/update',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},
- body:'action=save&url='+enc($('uu').value)+'&auto='+($('ua').checked?1:0)}).then(r=>r.text()).then(t=>{$('umsg').textContent=t;loadUpd()})}
-function updAct(a){$('umsg').textContent=a=='check'?'Pr\u00fcfe ...':'Starte Update ...';
- fetch('/api/update',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'action='+a})
- .then(r=>r.text()).then(t=>{$('umsg').textContent=t;if(a=='check')loadUpd()}).catch(()=>$('umsg').textContent='Keine Antwort (Radio startet evtl. neu)')}
-loadSt();loadUpd();setInterval(poll,2500);
+loadSt();setInterval(poll,2500);
 </script></body></html>)HTML";
