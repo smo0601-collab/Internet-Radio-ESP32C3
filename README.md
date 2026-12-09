@@ -4,12 +4,12 @@
 
 Ein kleines Internetradio im Stil der 50er-Jahre mit ESP32-C3 SuperMini, 0,96"-OLED mit 4 Tasten, MAX98357A-Verstärker und 3-W-Lautsprecher. Das kompakte Gehäuse (102 × 67 × 44 mm) ist komplett 3D-druckbar. Bedient wird es am Gerät über 4 Tasten oder im Browser.
 
-**Version 1.6.2** · [Anleitung als PDF](docs/RetroRadio_Anleitung.pdf) · [Releases](../../releases)
+**Version 1.7.0** · [Anleitung als PDF](docs/RetroRadio_Anleitung.pdf) · [Releases](../../releases)
 
 ## Funktionen
 
 - MP3-Webradio (http-Streams), Senderliste mit bis zu 50 Sendern, Titelanzeige als Lauftext
-- **Großer Stream-Puffer** (bis 96 KB ≈ 6 s): puffert vor dem Start vor und überbrückt WLAN-Aussetzer von mehreren Sekunden
+- **Großer Stream-Puffer** (bis 64 KB ≈ 4 s): puffert vor dem Start vor und überbrückt WLAN-Aussetzer von mehreren Sekunden
 - Bedienung über die 4 Tasten des Display-Moduls (^ v # \*)
 - **Einrichtung per Handy:** Hotspot „RetroRadio-Setup“ mit Einrichtungsseite, alternativ WLAN-Eingabe per Tasten
 - **Web-Oberfläche** mit Admin-Passwort: Sender bearbeiten, Lautstärke, Helligkeit, Schlaf-Timer, WLAN und Passwort ändern
@@ -95,12 +95,14 @@ Die bekannte Bibliothek *ESP32-audioI2S* funktioniert nicht auf dem ESP32-C3, we
 
 ### Stream-Puffer
 
-Das Radio legt beim Start einen Puffer an, der so groß ist, wie der freie Speicher sicher zulässt. Höchstens sind es 96 KB, das sind bei 128 kbit/s etwa 6 Sekunden Musik. Für WLAN und Web-Oberfläche bleiben dabei mindestens 80 KB frei. Vor einem Firmware-Update wird der Puffer freigegeben, damit der Upload genug Speicher hat.
+Das Radio legt beim Start einen Puffer an, der so groß ist, wie der freie Speicher sicher zulässt. Höchstens sind es 64 KB, das sind bei 128 kbit/s etwa 4 Sekunden Musik. Für WLAN und Web-Oberfläche bleiben dabei mindestens 80 KB frei. Vor einem Firmware-Update wird der Puffer freigegeben, damit der Upload genug Speicher hat.
 - **Beim Senderwechsel:** Das Radio puffert vor, bis der Puffer zu 50 % gefüllt ist. Das dauert meist 2–4 Sekunden, das Display zeigt dabei „Puffere … %“.
 - **Während der Wiedergabe:** Der Puffer füllt sich weiter. Kurze WLAN-Aussetzer überbrückt er, ohne dass die Musik stoppt.
 - **Wenn er doch leerläuft:** Das Radio schaltet stumm (kein Brummen), puffert wieder auf 50 % und spielt weiter.
 
-Größe und Füllstand stehen unter **Menü → Info** („Puf 96K 80%“) und in der Web-Oberfläche. Die Grenzwerte `STREAM_BUF_MAX`, `HEAP_RESERVE` und `PREFILL_PCT` stehen oben im Sketch.
+Zum Verstärker hin gibt es einen zweiten, kleinen Puffer (10 × 576 Abtastwerte ≈ 130 ms, `I2S_DMA_BUFS`). Er überbrückt Momente, in denen das WLAN kurz den Prozessor belegt.
+
+Größe und Füllstand stehen unter **Menü → Info** („Puf 64K 80%“) und in der Web-Oberfläche. Die Grenzwerte `STREAM_BUF_MAX`, `HEAP_RESERVE` und `PREFILL_PCT` stehen oben im Sketch.
 
 ### Eigene Sender
 
@@ -224,6 +226,28 @@ Die Auflagen unter ESP (2 mm) und Verstärker (3 mm) liegen nur in der Mitte, di
 5. Verstärker und ESP von hinten in ihre Halter schieben und die Dupont-Kabel aufstecken.
 6. Rückwand aufsetzen und mit 4 × M3 × 8 festschrauben. Die USB-C-Buchse muss mittig im Ausschnitt sitzen.
 
+## Diagnose
+
+Ab Version 1.7 führt das Radio ein Fehlerprotokoll. Es übersteht Abstürze und Neustarts, nur beim Ausschalten geht es verloren. Nach einem Absturz wird es zusätzlich dauerhaft gespeichert.
+
+- **Web-Oberfläche → Diagnose:** Übersicht (wird alle 5 s aktualisiert), **Protokoll anzeigen**, **Herunterladen** als Textdatei, **Absturz-Protokoll** vom letzten Absturz, **Löschen**.
+- **Am Radio:** Menü → Info, dann **^** oder **v** für die Seite „Diagnose“.
+- **Serieller Monitor** (115200 Baud): dieselben Meldungen live.
+
+Was die Werte bedeuten:
+
+| Wert | Bedeutung | Abhilfe |
+|---|---|---|
+| **Puffer leer** | Der Stream kam zu langsam an, die Musik setzt für einige Sekunden aus | WLAN-Signal (besser als −70 dBm), Sender mit niedrigerer Bitrate |
+| **Ausgabe blockiert** | Der Verstärker bekam über 100 ms keine Daten, das hört man als Hacken | Audio-Last ansehen; Serieller Monitor/Web-Seite schließen und vergleichen |
+| **Audio-Last** | Anteil der Rechenzeit für Empfang und MP3-Dekodierung | über 85 % wird es knapp (z. B. 320-kbit/s-Sender) |
+| **Empfang** | ankommende Datenrate in kbit/s | sollte etwa der Bitrate des Senders entsprechen |
+| **Letzter Start: SPANNUNGSEINBRUCH** | Die Versorgung bricht ein, meist bei lauter Musik | stärkeres Netzteil (≥ 1 A), kurzes USB-Kabel, Lautstärke testen |
+| **Letzter Start: ABSTURZ** | Programmfehler oder Watchdog | Absturz-Protokoll herunterladen und mitschicken |
+| **Speicher Minimum** | wenigster freier Speicher seit dem Start | unter 20 KB wird es kritisch |
+
+Bleibt ein Firmware-Update 30 Sekunden lang ohne neue Daten stehen, startet das Radio neu. Im Protokoll steht dann, bei wie viel KB der Upload stehen blieb und wie viel Speicher frei war.
+
 ## Fehlersuche
 
 - **Hotspot „RetroRadio-Setup“ erscheint nicht:** Menü → WLAN per Handy wählen. Manche Handys verbinden sich erst, wenn man „ohne Internet verbunden bleiben“ bestätigt.
@@ -232,6 +256,7 @@ Die Auflagen unter ESP (2 mm) und Verstärker (3 mm) liegen nur in der Mitte, di
 - **Senderliste wird nicht gespeichert / „LittleFS nicht verfügbar“ im Serial-Monitor:** falsches Partitionsschema. Mit „Minimal SPIFFS (… with OTA …)“ neu flashen.
 
 - **Kein Ton, Display ok:** BCLK/LRC/DIN vertauscht? Hat VIN am MAX98357A 5 V? Im Serial-Monitor (115200) sollte „läuft“ erscheinen.
+- **Hacken / Stottern:** Zuerst Menü → Info → **v** (Diagnose) ansehen. Steigt „Blockiert“, ist der Prozessor überlastet. Steigt „Leer“, ist das WLAN zu langsam. Steigt keiner der Werte, liegt es meist an der Stromversorgung oder Übersteuerung: leiser stellen und vergleichen, anderes Netzteil oder Kabel probieren.
 - **Aussetzer:** Unter Menü → Info den Puffer ansehen. Steht er dauerhaft niedrig, liefert das WLAN zu wenig. WLAN-Signal prüfen (Menü → Info, besser als −70 dBm). Einen Sender mit 128 kbit/s wählen. Die kleine Keramikantenne der SuperMini ist schwach: Router möglichst nah, Gehäuse nicht direkt an Metall stellen. Hilft das nicht, gibt es einen bekannten Umbau mit einem 31 mm langen Draht als Antenne.
 - **Display bleibt schwarz:** SDA/SCL vertauscht (GPIO 3 = SDA, GPIO 4 = SCL)? Sitzen die Dupont-Stecker fest? Manche Module haben die Adresse 0x3D. Dann im Sketch `u8g2.setI2CAddress(0x3D * 2);` vor `u8g2.begin()` einfügen.
 - **Wackelkontakt / Radio startet neu beim Berühren:** meist ein lockerer Dupont-Stecker, oft am GND-Y-Kabel. Stecker leicht zusammendrücken oder mit Heißkleber sichern.
@@ -240,6 +265,7 @@ Die Auflagen unter ESP (2 mm) und Verstärker (3 mm) liegen nur in der Mitte, di
 
 | Version | Änderungen |
 |---|---|
+| 1.7.0 | Diagnose: Fehlerprotokoll (übersteht Abstürze), Messwerte für Aussetzer, CPU-Last, WLAN und Speicher in der Web-Oberfläche und am Radio, Update-Wächter. Gegen Hacken: Ausgabepuffer zum Verstärker verdoppelt, USB-Ausgabe blockiert die Wiedergabe nicht mehr, Stream-Puffer 64 KB. |
 | 1.6.2 | Web-/WLAN-Update hing (Speicher): Stream-Puffer wird vor Updates freigegeben, max. 96 KB mit 80 KB Reserve. Nach fehlgeschlagenem Update automatischer Neustart. |
 | 1.6.1 | Fehlerbehebung: Sender blieben nach dem Start auf „Gestoppt“ (Vorpuffern brach den angeforderten Sender ab). |
 | 1.6 | Neues kompaktes Gehäuse (102 × 67 × 44 mm) mit losen Tastenkappen, Lochgrill und Schraubsäulen fürs Display. Firmware: eigener Ringpuffer bis 128 KB mit Vorpuffern und stummem Nachpuffern bei Aussetzern, Füllstand in Display und Web-Oberfläche. |

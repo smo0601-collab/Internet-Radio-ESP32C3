@@ -59,7 +59,7 @@
 #include "AudioGeneratorMP3a.h"   // Helix-MP3-Decoder (schneller als libmad)
 #include "AudioOutputI2S.h"
 
-#define FW_VERSION "1.6.2"
+#define FW_VERSION "1.7.0"
 
 // =========================== PINBELEGUNG ===================================
 // Optimiert für Dupont-Steckkabel am ESP32-C3 SuperMini (Stiftleisten nach oben):
@@ -141,10 +141,15 @@ SemaphoreHandle_t stMutex;               // schützt "stations" gegen den Audio-
 // Stream-Puffer: so groß wie möglich (max. STREAM_BUF_MAX), es bleiben aber
 // mindestens HEAP_RESERVE Bytes für WLAN und Web-Oberfläche frei.
 // Bei 128 kbit/s sind 16 KB etwa 1 Sekunde Musik.
-#define STREAM_BUF_MAX   (96 * 1024)
+#define STREAM_BUF_MAX   (64 * 1024)
 #define STREAM_BUF_MIN   (24 * 1024)
 #define HEAP_RESERVE     (80 * 1024)   // WLAN braucht bei schnellen Uploads viel Empfangspuffer
 #define PREFILL_PCT      50        // vor dem Start / nach Aussetzern bis hier füllen
+// Ausgabepuffer zum Verstärker (DMA): 10 x 576 Abtastwerte ≈ 130 ms bei 44,1 kHz.
+// Die Bibliothek nimmt sonst nur 5 Puffer (≈ 65 ms) – zu knapp, wenn das WLAN kurz die CPU belegt.
+#define I2S_DMA_BUFS     10
+#define I2S_DMA_BYTES    2304
+#define AUDIO_GAP_MS     100       // länger keine Daten an den Verstärker = hörbarer Aussetzer
 #define PREFILL_MAX_MS   8000      // höchstens so lange auf den Füllstand warten
 #define RETRY_MS         4000
 #define STATION_DELAY_MS 700       // Wartezeit nach Senderwechsel per Taste
@@ -155,7 +160,7 @@ WebServer server(80);
 DNSServer dns;
 bool     portalActive = false;
 bool     mdnsStarted  = false;
-bool     otaRunning   = false;
+volatile bool otaRunning = false;
 bool     otaAuthOk    = false;
 bool     arduinoOtaOn = false;
 #define  OTA_PORT     3232
@@ -200,6 +205,186 @@ bool standby    = false;
 uint32_t saveAt = 0;
 
 // ===========================================================================
+//                       DIAGNOSE / FEHLERPROTOKOLL
+// ===========================================================================
+// Protokoll im RTC-Speicher: übersteht Abstürze, Watchdog- und Software-Neustarts
+// (nicht das Ausschalten). Nach einem Absturz wird es zusätzlich nach
+// /absturz.txt kopiert. Anzeigen: Web-Oberfläche -> Diagnose, Info-Seite 2 am
+// Radio (^/v) oder Serieller Monitor (115200 Baud).
+#define LOG_SIZE  4096
+#define LOG_MAGIC 0x52524C31
+struct RtcLog { uint32_t magic, head, len, boots; char buf[LOG_SIZE]; };
+RTC_NOINIT_ATTR RtcLog rlog;
+static portMUX_TYPE logMux = portMUX_INITIALIZER_UNLOCKED;
+
+struct DiagStats {
+  uint32_t underruns;     // Stream-Puffer leergelaufen (Netz zu langsam)
+  uint32_t gaps;          // Verstärker bekam > AUDIO_GAP_MS keine Daten (CPU blockiert)
+  uint32_t maxGapMs;      // längste Pause der letzten 5 s
+  uint32_t decErr;        // MP3-Dekodierfehler
+  uint32_t streamDrops;   // Stream abgerissen
+  uint32_t httpErr;       // Sender nicht erreichbar
+  uint32_t wifiDrops;     // WLAN getrennt
+  uint32_t starts;        // Stream-Starts
+  uint8_t  load;          // Audio-Last in % (letzte 5 s)
+  uint16_t kbps;          // empfangene Datenrate (letzte 5 s)
+  uint8_t  lastWifiReason;
+};
+DiagStats dg = {};
+volatile uint32_t dgBytes   = 0;   // empfangene Bytes im aktuellen 5-s-Fenster
+volatile uint32_t dgBeat    = 0;   // letzte Runde des Audio-Tasks
+volatile uint32_t otaLastMs = 0;   // letzter Update-Fortschritt
+volatile uint32_t otaBytes  = 0;
+uint32_t otaNextLog = 0;
+int      otaLastPct = -1;
+String   bootReason;
+bool     lastBootCrash = false;
+uint32_t crashCount = 0;
+TaskHandle_t audioTaskH = nullptr;
+uint8_t  infoPage = 0;
+
+void dlog(const char *fmt, ...) {
+  char line[200];
+  uint32_t s = millis() / 1000;
+  int n = snprintf(line, sizeof(line), "%02lu:%02lu:%02lu ", (unsigned long)(s / 3600),
+                   (unsigned long)(s / 60 % 60), (unsigned long)(s % 60));
+  va_list ap;
+  va_start(ap, fmt);
+  vsnprintf(line + n, sizeof(line) - n - 2, fmt, ap);
+  va_end(ap);
+  n = strlen(line);
+  while (n && (line[n - 1] == '\n' || line[n - 1] == '\r')) n--;
+  line[n++] = '\n';
+  line[n] = 0;
+  Serial.print(line);
+  portENTER_CRITICAL(&logMux);
+  for (int i = 0; i < n; i++) { rlog.buf[rlog.head] = line[i]; rlog.head = (rlog.head + 1) % LOG_SIZE; }
+  rlog.len = min<uint32_t>(rlog.len + n, LOG_SIZE);
+  portEXIT_CRITICAL(&logMux);
+}
+
+String logText() {
+  char *tmp = (char *)malloc(LOG_SIZE + 1);
+  if (!tmp) return String("(zu wenig Speicher)\n");
+  portENTER_CRITICAL(&logMux);
+  uint32_t len = rlog.len, start = (rlog.head + LOG_SIZE - len) % LOG_SIZE;
+  for (uint32_t i = 0; i < len; i++) tmp[i] = rlog.buf[(start + i) % LOG_SIZE];
+  portEXIT_CRITICAL(&logMux);
+  tmp[len] = 0;
+  uint32_t skip = 0;
+  if (len == LOG_SIZE) while (skip < len && tmp[skip++] != '\n') {}   // angeschnittene erste Zeile
+  for (uint32_t i = skip; i < len; i++) if (!tmp[i]) tmp[i] = '?';
+  String r(tmp + skip);
+  free(tmp);
+  return r;
+}
+
+void logClear() {
+  portENTER_CRITICAL(&logMux);
+  rlog.head = rlog.len = 0;
+  portEXIT_CRITICAL(&logMux);
+}
+
+const char *resetReasonTxt(int r) {
+  switch (r) {
+    case ESP_RST_POWERON:   return "Einschalten";
+    case ESP_RST_EXT:       return "Reset-Taste";
+    case ESP_RST_SW:        return "Neustart durch Software";
+    case ESP_RST_PANIC:     return "ABSTURZ (Programmfehler)";
+    case ESP_RST_INT_WDT:   return "ABSTURZ (Interrupt-Watchdog)";
+    case ESP_RST_TASK_WDT:  return "ABSTURZ (Task-Watchdog)";
+    case ESP_RST_WDT:       return "ABSTURZ (Watchdog)";
+    case ESP_RST_BROWNOUT:  return "SPANNUNGSEINBRUCH (Netzteil/Kabel zu schwach?)";
+    case ESP_RST_DEEPSLEEP: return "Tiefschlaf";
+    default:                return "unbekannt";
+  }
+}
+
+// ganz am Anfang von setup()
+void diagInit() {
+  int r = (int)esp_reset_reason();
+  bool valid = rlog.magic == LOG_MAGIC && rlog.head < LOG_SIZE && rlog.len <= LOG_SIZE;
+  if (!valid || r == ESP_RST_POWERON) { memset(&rlog, 0, sizeof(rlog)); rlog.magic = LOG_MAGIC; }
+  rlog.boots++;
+  lastBootCrash = r == ESP_RST_PANIC || r == ESP_RST_INT_WDT || r == ESP_RST_TASK_WDT ||
+                  r == ESP_RST_WDT || r == ESP_RST_BROWNOUT;
+  bootReason = resetReasonTxt(r);
+  dlog("===== RetroRadio v" FW_VERSION " gestartet (Start Nr. %lu), Grund: %s =====",
+       (unsigned long)rlog.boots, bootReason.c_str());
+}
+
+// nach prefs.begin() und LittleFS.begin(): Absturz dauerhaft festhalten
+void diagAfterFs() {
+  crashCount = prefs.getUInt("crashes", 0);
+  if (!lastBootCrash) return;
+  prefs.putUInt("crashes", ++crashCount);
+  prefs.putString("crashWhy", bootReason);
+  File f = LittleFS.open("/absturz.txt", "w");
+  if (f) {
+    f.printf("RetroRadio v%s - Absturz, Grund: %s\n\n", FW_VERSION, bootReason.c_str());
+    f.print(logText());
+    f.close();
+  }
+  dlog("[Diag] Absturz-Protokoll gespeichert (%lu Abstuerze insgesamt)", (unsigned long)crashCount);
+}
+
+String uptimeTxt() {
+  uint32_t s = millis() / 1000;
+  char b[24];
+  snprintf(b, sizeof(b), "%lud %02lu:%02lu:%02lu", (unsigned long)(s / 86400), (unsigned long)(s / 3600 % 24),
+           (unsigned long)(s / 60 % 60), (unsigned long)(s % 60));
+  return String(b);
+}
+
+static void addLine(String &t, const char *fmt, ...) {
+  char b[160];
+  va_list ap;
+  va_start(ap, fmt);
+  vsnprintf(b, sizeof(b), fmt, ap);
+  va_end(ap);
+  t += b;
+  t += '\n';
+}
+
+// Zusammenfassung als Text (Web-Oberfläche, Download)
+String diagText() {
+  String t;
+  t.reserve(1200);
+#define add(...) addLine(t, __VA_ARGS__)
+  add("RetroRadio v%s   Laufzeit %s", FW_VERSION, uptimeTxt().c_str());
+  add("Letzter Start:   %s", bootReason.c_str());
+  add("Abstuerze:       %lu%s%s", (unsigned long)crashCount, crashCount ? "  zuletzt: " : "",
+      crashCount ? prefs.getString("crashWhy", "").c_str() : "");
+  add("Speicher:        frei %u KB, Minimum %u KB, groesster Block %u KB",
+      ESP.getFreeHeap() / 1024, ESP.getMinFreeHeap() / 1024, ESP.getMaxAllocHeap() / 1024);
+  add("WLAN:            %s, %d dBm, Kanal %d, Trennungen %lu", WiFi.SSID().c_str(), WiFi.RSSI(),
+      WiFi.channel(), (unsigned long)dg.wifiDrops);
+  if (dg.wifiDrops)
+    add("                 letzter Trenngrund: %s (%u)",
+        WiFi.disconnectReasonName((wifi_err_reason_t)dg.lastWifiReason), dg.lastWifiReason);
+  add("Stream:          Empfang %u kbit/s, Puffer %u KB / %u %%, Starts %lu",
+      dg.kbps, (unsigned)(bufSize / 1024), (unsigned)bufPct, (unsigned long)dg.starts);
+  add("Aussetzer:       Puffer leer %lu  (Netz zu langsam / Funk schwach)", (unsigned long)dg.underruns);
+  add("                 Ausgabe blockiert %lu, laengste Pause zuletzt %lu ms  (CPU)",
+      (unsigned long)dg.gaps, (unsigned long)dg.maxGapMs);
+  add("Fehler:          Sender nicht erreichbar %lu, Stream abgerissen %lu, MP3-Fehler %lu",
+      (unsigned long)dg.httpErr, (unsigned long)dg.streamDrops, (unsigned long)dg.decErr);
+  add("Audio-Last:      %u %%  (ueber 85 %% wird es knapp)", dg.load);
+  add("Stack frei:      Audio %u B, Hauptschleife %u B",
+      audioTaskH ? (unsigned)uxTaskGetStackHighWaterMark(audioTaskH) : 0u,
+      (unsigned)uxTaskGetStackHighWaterMark(nullptr));
+#undef add
+  return t;
+}
+
+void diagSummary() {
+  dlog("[Diag] Heap %uK (min %uK, Block %uK) | WLAN %d dBm | Rx %u kbit/s | Last %u%% | Puffer %u%% | leer %lu, blockiert %lu",
+       ESP.getFreeHeap() / 1024, ESP.getMinFreeHeap() / 1024, ESP.getMaxAllocHeap() / 1024, WiFi.RSSI(),
+       dg.kbps, dg.load, (unsigned)bufPct, (unsigned long)dg.underruns, (unsigned long)dg.gaps);
+}
+
+
+// ===========================================================================
 //                               AUDIO-TASK
 // ===========================================================================
 static AudioOutputI2S            *aOut = nullptr;
@@ -229,6 +414,7 @@ public:
       uint32_t got = src->readNonBlock(buf + w, n);
       if (!got) break;
       used += got;
+      dgBytes += got;
     }
     bufPct = (uint8_t)((uint64_t)used * 100 / size);
   }
@@ -254,7 +440,9 @@ public:
     if (used < len) {                                       // Aussetzer -> nachpuffern
       fill();
       if (used < len) {
-        Serial.println("[Audio] Puffer leer, puffere nach ...");
+        dg.underruns++;
+        dlog("[Audio] Puffer leer -> Aussetzer Nr. %lu (Empfang %u kbit/s, WLAN %d dBm)",
+             (unsigned long)dg.underruns, dg.kbps, WiFi.RSSI());
         if (aOut) aOut->flush();     // Stille in die DMA-Puffer, sonst brummt der Verstärker
         prefill();
       }
@@ -318,6 +506,14 @@ static void mdCallback(void *, const char *type, bool, const char *str) {
   if (strcmp(type, "StreamTitle") == 0) setTitle(str);
 }
 
+static void srcStatusCB(void *, int code, const char *msg) {
+  dlog("[Stream] %s (%d)", msg, code);
+}
+static void decStatusCB(void *, int code, const char *msg) {
+  dg.decErr++;
+  if (dg.decErr <= 5 || dg.decErr % 100 == 0) dlog("[Audio] %s (Fehler Nr. %lu)", msg, (unsigned long)dg.decErr);
+}
+
 static void closeStream() {
   if (aMp3 && aMp3->isRunning()) aMp3->stop();
   if (aBuf) { delete aBuf; aBuf = nullptr; }
@@ -338,11 +534,13 @@ static bool openStream(int idx) {
   xSemaphoreGive(stMutex);
   if (!valid) { playState = PS_ERROR; return false; }
 
-  Serial.printf("[Audio] Verbinde: %s\n", url);
+  dlog("[Audio] Verbinde: %s\n", url);
   aSrc = new AudioFileSourceICYStream();
   aSrc->RegisterMetadataCB(mdCallback, nullptr);
+  aSrc->RegisterStatusCB(srcStatusCB, nullptr);
   if (!aSrc->open(url)) {
-    Serial.println("[Audio] HTTP-Fehler");
+    dg.httpErr++;
+    dlog("[Audio] Sender nicht erreichbar (HTTP-Fehler), WLAN %d dBm", WiFi.RSSI());
     delete aSrc; aSrc = nullptr;
     playState = PS_ERROR;
     return false;
@@ -355,13 +553,14 @@ static bool openStream(int idx) {
     return true;
   }
   if (!aMp3->begin(aBuf, aOut)) {
-    Serial.println("[Audio] Decoder-Start fehlgeschlagen");
+    dlog("[Audio] Decoder-Start fehlgeschlagen");
     closeStream();
     playState = PS_ERROR;
     return false;
   }
   playState = PS_PLAYING;
-  Serial.printf("[Audio] läuft, freier Heap: %u\n", ESP.getFreeHeap());
+  dg.starts++;
+  dlog("[Audio] laeuft, Puffer %u%%, freier Heap %u KB", (unsigned)bufPct, ESP.getFreeHeap() / 1024);
   return true;
 }
 
@@ -373,16 +572,19 @@ static void audioTask(void *) {
     if (aBufMem) { bufSize = sz; break; }
   }
   if (!aBufMem) { bufSize = 16 * 1024; aBufMem = (uint8_t *)malloc(bufSize); }
-  Serial.printf("[Audio] Stream-Puffer: %u KB (ca. %u s bei 128 kbit/s), freier Heap danach: %u\n",
+  dlog("[Audio] Stream-Puffer: %u KB (ca. %u s bei 128 kbit/s), freier Heap danach: %u\n",
                 bufSize / 1024, bufSize / 16000, ESP.getFreeHeap());
   aOut = new AudioOutputI2S();
+  aOut->SetBuffers(I2S_DMA_BUFS, I2S_DMA_BYTES);
   aOut->SetPinout(PIN_I2S_BCLK, PIN_I2S_LRC, PIN_I2S_DOUT);
   aOut->SetOutputModeMono(true);
   aOut->SetGain(volToGain(volume));
   aMp3 = new AudioGeneratorMP3a();
+  aMp3->RegisterStatusCB(decStatusCB, nullptr);
 
   int      wantStation = -1;
   uint32_t retryAt = 0;
+  uint32_t lastCallUs = 0, busyUs = 0, gapMaxWin = 0, winStart = millis(), lastGapLog = 0;
 
   for (;;) {
     // Alle anstehenden Befehle abholen – nur der letzte Senderwunsch zählt
@@ -407,7 +609,7 @@ static void audioTask(void *) {
       playState = PS_STOPPED;
       if (aBufMem) { free(aBufMem); aBufMem = nullptr; }
       bufSize = 0; bufPct = 0;
-      Serial.printf("[Audio] Puffer freigegeben, freier Heap: %u\n", ESP.getFreeHeap());
+      dlog("[Audio] Puffer freigegeben, freier Heap: %u\n", ESP.getFreeHeap());
     } else if (playReq == -1) {
       wantStation = -1;
       closeStream();
@@ -418,14 +620,53 @@ static void audioTask(void *) {
     }
 
     if (aMp3->isRunning()) {
-      if (!aMp3->loop()) {                     // Stream abgerissen
-        Serial.println("[Audio] Stream unterbrochen");
+      uint32_t t0 = micros(), ur = dg.underruns;
+      if (lastCallUs && playState == PS_PLAYING) {           // wie lange kam nichts beim Verstärker an?
+        uint32_t gap = (t0 - lastCallUs) / 1000;
+        if (gap > gapMaxWin) gapMaxWin = gap;
+        if (gap >= AUDIO_GAP_MS) {
+          dg.gaps++;
+          if (millis() - lastGapLog > 10000) {
+            lastGapLog = millis();
+            dlog("[Audio] Ausgabe %lu ms blockiert -> Aussetzer (Nr. %lu)", (unsigned long)gap, (unsigned long)dg.gaps);
+          }
+        }
+      }
+      bool ok = aMp3->loop();
+      uint32_t t1 = micros();
+      if (dg.underruns == ur) busyUs += t1 - t0;            // Nachpuffern zählt nicht als Last
+      lastCallUs = t1;
+      if (!ok) {                               // Stream abgerissen
+        dg.streamDrops++;
+        dlog("[Audio] Stream unterbrochen (WLAN %d dBm)", WiFi.RSSI());
         closeStream();
         playState = PS_ERROR;
         retryAt = millis() + 1000;
+        lastCallUs = 0;
       }
       vTaskDelay(1);                           // UI & WLAN Luft lassen
-    } else if (wantStation >= 0 && playState == PS_ERROR &&
+    } else {
+      lastCallUs = 0;
+    }
+
+    // Messwerte alle 5 s
+    uint32_t nowMs = millis();
+    dgBeat = nowMs;
+    if (nowMs - winStart >= 5000) {
+      uint32_t el = nowMs - winStart;
+      dg.load = (uint8_t)min<uint32_t>(100, busyUs / (el * 10));
+      dg.kbps = (uint16_t)((uint64_t)dgBytes * 8 / el);
+      dg.maxGapMs = gapMaxWin;
+      dgBytes = 0; busyUs = 0; gapMaxWin = 0; winStart = nowMs;
+    }
+    // Update-Wächter: kommen 30 s lang keine Daten, neu starten statt ewig zu hängen
+    if (otaRunning && otaLastMs && nowMs - otaLastMs > 30000) {
+      dlog("[OTA] seit 30 s keine Daten (bei %lu KB) -> Neustart", (unsigned long)(otaBytes / 1024));
+      delay(300);
+      ESP.restart();
+    }
+
+    if (!aMp3->isRunning() && wantStation >= 0 && playState == PS_ERROR &&
                (int32_t)(millis() - retryAt) >= 0) {
       if (!openStream(wantStation)) retryAt = millis() + RETRY_MS;
     }
@@ -447,7 +688,7 @@ static void releaseAudioForUpdate() {
   audioSend(CMD_RELEASE);
   uint32_t t0 = millis();
   while (bufSize != 0 && millis() - t0 < 2000) delay(10);
-  Serial.printf("[OTA] freier Heap vor dem Update: %u (größter Block %u)\n", ESP.getFreeHeap(), ESP.getMaxAllocHeap());
+  dlog("[OTA] freier Heap vor dem Update: %u (größter Block %u)\n", ESP.getFreeHeap(), ESP.getMaxAllocHeap());
 }
 
 // ===========================================================================
@@ -693,7 +934,25 @@ static void drawPassword() {
   u8g2.drawStr(0, 63, "#:+ *:Del  #lang:Los *lang:X");
 }
 
+static void drawDiag() {
+  drawHeader("Diagnose");
+  u8g2.setFont(u8g2_font_5x7_tf);
+  char b[40];
+  uint32_t m = millis() / 60000;
+  snprintf(b, sizeof(b), "Lauf %luh%02lu  Abstuerze %lu", (unsigned long)(m / 60), (unsigned long)(m % 60),
+           (unsigned long)crashCount);                                                   u8g2.drawStr(0, 20, b);
+  snprintf(b, sizeof(b), "Start: %.24s", bootReason.c_str());                           u8g2.drawStr(0, 28, b);
+  snprintf(b, sizeof(b), "Heap %uK min %uK", ESP.getFreeHeap() / 1024, ESP.getMinFreeHeap() / 1024);
+                                                                                         u8g2.drawStr(0, 36, b);
+  snprintf(b, sizeof(b), "Rx %ukb/s Last %u%% %ddBm", dg.kbps, dg.load, WiFi.RSSI());   u8g2.drawStr(0, 44, b);
+  snprintf(b, sizeof(b), "Leer %lu Blockiert %lu", (unsigned long)dg.underruns, (unsigned long)dg.gaps);
+                                                                                         u8g2.drawStr(0, 52, b);
+  u8g2.setFont(u8g2_font_4x6_tf);
+  u8g2.drawStr(0, 63, "^ v: Seite    # / *: zurueck");
+}
+
 static void drawInfo() {
+  if (infoPage) { drawDiag(); return; }
   drawHeader("Info");
   u8g2.setFont(u8g2_font_5x7_tf);
   char b[48];
@@ -880,7 +1139,7 @@ static void loadStations() {
     String t = f.readString();
     f.close();
     if (parseStations(t, v, err)) fromFile = true;
-    else { Serial.printf("[Sender] Datei fehlerhaft: %s\n", err.c_str()); v.clear(); }
+    else { dlog("[Sender] Datei fehlerhaft: %s\n", err.c_str()); v.clear(); }
   }
   if (v.empty())
     for (int i = 0; i < NUM_DEFAULT_STATIONS; i++)
@@ -889,7 +1148,7 @@ static void loadStations() {
   stations.swap(v);
   xSemaphoreGive(stMutex);
   if (!fromFile) saveStations();
-  Serial.printf("[Sender] %d Sender geladen\n", NUM_STATIONS);
+  dlog("[Sender] %d Sender geladen\n", NUM_STATIONS);
 }
 
 // ===========================================================================
@@ -944,18 +1203,22 @@ static void startArduinoOta() {
   ArduinoOTA.setMdnsEnabled(false);              // mDNS übernimmt startMdns()
   ArduinoOTA.onStart([]() {
     otaRunning = true;
+    otaBytes = 0; otaLastMs = millis();
     releaseAudioForUpdate();
     if (standby) { standby = false; u8g2.setPowerSave(0); }
-    Serial.println("[OTA] Update aus der Arduino-IDE startet");
+    dlog("[OTA] Update aus der Arduino-IDE startet");
     otaProgressScreen("WLAN-Update", 0);
   });
   ArduinoOTA.onProgress([](unsigned int done, unsigned int total) {
     static int last = -1;
     int pct = total ? (int)((uint64_t)done * 100 / total) : 0;
+    otaBytes = done; otaLastMs = millis();
+    if (pct / 10 != last / 10)
+      dlog("[OTA] %d %%, Heap %u KB (Block %u KB)", pct, ESP.getFreeHeap() / 1024, ESP.getMaxAllocHeap() / 1024);
     if (pct / 5 != last / 5) { last = pct; otaProgressScreen("WLAN-Update", pct); }
   });
   ArduinoOTA.onEnd([]() {
-    Serial.println("[OTA] fertig, Neustart");
+    dlog("[OTA] fertig, Neustart");
     otaProgressScreen("Update fertig", 100);
   });
   ArduinoOTA.onError([](ota_error_t err) {
@@ -963,7 +1226,7 @@ static void startArduinoOta() {
                       err == OTA_BEGIN_ERROR   ? "Partition zu klein?" :
                       err == OTA_CONNECT_ERROR ? "Keine Verbindung" :
                       err == OTA_RECEIVE_ERROR ? "Empfangsfehler" : "Abschluss-Fehler";
-    Serial.printf("[OTA] Fehler: %s\n", msg);
+    dlog("[OTA] Fehler: %s\n", msg);
     message("Update-Fehler", msg);
     delay(2500);
     otaRunning = false;
@@ -972,7 +1235,7 @@ static void startArduinoOta() {
   });
   ArduinoOTA.begin();
   arduinoOtaOn = true;
-  Serial.printf("[OTA] bereit: Netzwerk-Port \"%s\" in der Arduino-IDE\n", MDNS_NAME);
+  dlog("[OTA] bereit: Netzwerk-Port \"%s\" in der Arduino-IDE\n", MDNS_NAME);
 }
 
 static void startMdns() {
@@ -981,7 +1244,7 @@ static void startMdns() {
     MDNS.addService("http", "tcp", 80);
     MDNS.enableArduino(OTA_PORT, true);          // zeigt das Radio als Netzwerk-Port in der Arduino-IDE
     mdnsStarted = true;
-    Serial.println("[Web] http://" MDNS_NAME ".local");
+    dlog("[Web] http://" MDNS_NAME ".local");
   }
   startArduinoOta();
 }
@@ -1020,7 +1283,7 @@ static void startPortal() {
   portalActive = true;
   portalSince  = millis();
   buildNetsJson();
-  Serial.printf("[Setup] Hotspot %s aktiv, http://%s\n", AP_SSID, WiFi.softAPIP().toString().c_str());
+  dlog("[Setup] Hotspot %s aktiv, http://%s\n", AP_SSID, WiFi.softAPIP().toString().c_str());
   screen = SCR_PORTAL;
   dirty = true;
 }
@@ -1226,17 +1489,32 @@ static void handleUpdateUpload() {
     otaRunning = true;
     message("Firmware-Update", "bitte warten ...");
     releaseAudioForUpdate();
-    Serial.printf("[OTA] Start: %s\n", up.filename.c_str());
-    if (!Update.begin(UPDATE_SIZE_UNKNOWN)) Update.printError(Serial);
+    otaBytes = 0; otaLastMs = millis(); otaNextLog = 128 * 1024; otaLastPct = -1;
+    dlog("[OTA] Web-Update: %s, %d KB", up.filename.c_str(), server.clientContentLength() / 1024);
+    if (!Update.begin(UPDATE_SIZE_UNKNOWN)) dlog("[OTA] Start fehlgeschlagen: %s", Update.errorString());
   } else if (up.status == UPLOAD_FILE_WRITE) {
-    if (otaAuthOk && Update.write(up.buf, up.currentSize) != up.currentSize) Update.printError(Serial);
+    if (!otaAuthOk) return;
+    bool hadErr = Update.hasError();
+    if (Update.write(up.buf, up.currentSize) != up.currentSize && !hadErr)
+      dlog("[OTA] Schreibfehler bei %lu KB: %s", (unsigned long)(otaBytes / 1024), Update.errorString());
+    otaBytes += up.currentSize;
+    otaLastMs = millis();
+    if (otaBytes >= otaNextLog) {
+      otaNextLog += 128 * 1024;
+      dlog("[OTA] %lu KB empfangen, Heap %u KB (Block %u KB)", (unsigned long)(otaBytes / 1024),
+           ESP.getFreeHeap() / 1024, ESP.getMaxAllocHeap() / 1024);
+    }
+    int total = server.clientContentLength();
+    int pct = total > 0 ? (int)((uint64_t)otaBytes * 100 / total) : 0;
+    if (pct / 5 != otaLastPct / 5) { otaLastPct = pct; otaProgressScreen("Web-Update", pct); }
   } else if (up.status == UPLOAD_FILE_END) {
     if (otaAuthOk) {
-      if (Update.end(true)) Serial.printf("[OTA] fertig, %u Bytes\n", up.totalSize);
-      else Update.printError(Serial);
+      if (Update.end(true)) dlog("[OTA] fertig, %u Bytes", up.totalSize);
+      else dlog("[OTA] Abschluss fehlgeschlagen: %s", Update.errorString());
     }
   } else if (up.status == UPLOAD_FILE_ABORTED) {
     if (otaAuthOk) Update.abort();
+    if (otaAuthOk) dlog("[OTA] Upload abgebrochen bei %lu KB", (unsigned long)(otaBytes / 1024));
     otaRunning = false;
     if (otaAuthOk) {                                 // Puffer ist freigegeben -> neu starten
       message("Upload abgebrochen", "Neustart ...");
@@ -1256,6 +1534,38 @@ static void handleUpdateDone() {
   otaRunning = false;
   if (ok) { message("Update fertig", "Neustart ..."); restartAt = millis() + 1500; }
   else    { message("Update-Fehler", "Neustart ..."); restartAt = millis() + 3000; }
+}
+
+static void handleDiag() {
+  if (!checkAuth()) return;
+  server.send(200, TXT, diagText());
+}
+
+static void handleLog() {
+  if (!checkAuth()) return;
+  String t;
+  if (server.hasArg("crash")) {
+    File f = LittleFS.open("/absturz.txt", "r");
+    t = f ? f.readString() : String("Kein Absturz-Protokoll vorhanden.\n");
+    if (f) f.close();
+  } else {
+    t = diagText() + "\n--- Protokoll (neueste Zeilen unten) ---\n" + logText();
+  }
+  if (server.hasArg("dl"))
+    server.sendHeader("Content-Disposition", "attachment; filename=\"retroradio_protokoll.txt\"");
+  server.send(200, TXT, t);
+}
+
+static void handleDiagReset() {
+  if (!checkAuth()) return;
+  logClear();
+  prefs.putUInt("crashes", 0);
+  prefs.remove("crashWhy");
+  crashCount = 0;
+  LittleFS.remove("/absturz.txt");
+  dg = DiagStats{};
+  dlog("[Diag] Protokoll und Zaehler geloescht");
+  server.send(200, TXT, "Protokoll und Z\xC3\xA4hler gel\xC3\xB6scht.");
 }
 
 static void handleNotFound() {
@@ -1280,6 +1590,9 @@ static void setupWeb() {
   server.on("/api/admin",    HTTP_POST, handleAdminPost);
   server.on("/api/restart",  HTTP_POST, handleRestart);
   server.on("/update",       HTTP_POST, handleUpdateDone, handleUpdateUpload);
+  server.on("/api/diag",     HTTP_GET,  handleDiag);
+  server.on("/api/log",      HTTP_GET,  handleLog);
+  server.on("/api/diag/reset", HTTP_POST, handleDiagReset);
   server.onNotFound(handleNotFound);
   server.begin();
 }
@@ -1335,7 +1648,7 @@ static void handleKey(const KeyEvent &e) {
           case 2: openWifiSetup(); break;
           case 3: screen = SCR_CONTRAST; break;
           case 4: screen = SCR_SLEEP; listSel = sleepSel; listTop = 0; break;
-          case 5: screen = SCR_INFO; break;
+          case 5: screen = SCR_INFO; infoPage = 0; break;
           case 6: screen = SCR_RADIO; enterStandby(true); break;
         }
       }
@@ -1400,6 +1713,7 @@ static void handleKey(const KeyEvent &e) {
       break;
 
     case SCR_INFO:
+      if ((e.key == K_LEFT || e.key == K_RIGHT) && e.ev == EV_SHORT) infoPage ^= 1;
       if (e.key == K_OK || e.key == K_MENU) { screen = SCR_MENU; listSel = menuSel; }
       break;
 
@@ -1420,8 +1734,11 @@ static void handleKey(const KeyEvent &e) {
 // ===========================================================================
 void setup() {
   Serial.begin(115200);
+#if ARDUINO_USB_CDC_ON_BOOT
+  Serial.setTxTimeoutMs(0);        // ohne offenen Seriellen Monitor nie warten (sonst Aussetzer)
+#endif
   delay(300);
-  Serial.println("\nRetroRadio v" FW_VERSION);
+  diagInit();
 
 #if KEYS_ANALOG
   analogReadResolution(12);
@@ -1437,7 +1754,8 @@ void setup() {
 
   prefs.begin("radio", false);
   stMutex = xSemaphoreCreateMutex();
-  if (!LittleFS.begin(true)) Serial.println("[FS] LittleFS nicht verf\xC3\xBCgbar (Partitionsschema?)");
+  if (!LittleFS.begin(true)) dlog("[FS] LittleFS nicht verf\xC3\xBCgbar (Partitionsschema?)");
+  diagAfterFs();
   loadStations();
   initAdminPass();
   curStation = constrain(prefs.getInt("station", 0), 0, NUM_STATIONS - 1);
@@ -1460,12 +1778,29 @@ void setup() {
   WiFi.mode(WIFI_STA);
   WiFi.setSleep(false);                  // wichtig für flüssiges Streaming
   WiFi.setAutoReconnect(true);
+  WiFi.onEvent([](arduino_event_id_t ev, arduino_event_info_t info) {
+    static uint8_t lastReason = 0;
+    static uint32_t lastT = 0;
+    if (ev == ARDUINO_EVENT_WIFI_STA_DISCONNECTED) {
+      uint8_t r = info.wifi_sta_disconnected.reason;
+      dg.wifiDrops++;
+      dg.lastWifiReason = r;
+      if (r != lastReason || millis() - lastT > 30000) {        // Wiederholungen nicht jedes Mal protokollieren
+        dlog("[WLAN] getrennt: %s (%u)", WiFi.disconnectReasonName((wifi_err_reason_t)r), r);
+        lastReason = r; lastT = millis();
+      }
+    } else if (ev == ARDUINO_EVENT_WIFI_STA_GOT_IP) {
+      dlog("[WLAN] verbunden mit %s, IP %s, %d dBm, Kanal %d", WiFi.SSID().c_str(),
+           WiFi.localIP().toString().c_str(), WiFi.RSSI(), WiFi.channel());
+      lastReason = 0;
+    }
+  });
 
   String ssid = prefs.getString("ssid", "");
   bool ok = false;
   if (ssid.length()) ok = connectWifi(ssid, prefs.getString("pass", ""), true);
 
-  xTaskCreate(audioTask, "audio", 12288, nullptr, 2, nullptr);
+  xTaskCreate(audioTask, "audio", 12288, nullptr, 3, &audioTaskH);
 
   setupWeb();
   bool bootStandby = prefs.getBool("bootSb", false);
@@ -1485,6 +1820,19 @@ void loop() {
   if (portalActive) dns.processNextRequest();
   if (restartAt && (int32_t)(now - restartAt) >= 0) { delay(100); ESP.restart(); }
   if (otaRunning) { delay(1); return; }            // während des Updates nichts anderes tun
+
+  // Diagnose: Zusammenfassung alle 5 min, Warnungen sofort
+  static uint32_t lastSum = 0, lastHeapWarn = 0, lastHangWarn = 0;
+  if (now - lastSum >= 300000UL || (lastSum == 0 && now > 60000)) { lastSum = now; diagSummary(); }
+  if (ESP.getFreeHeap() < 25000 && now - lastHeapWarn > 60000) {
+    lastHeapWarn = now;
+    dlog("[Diag] WARNUNG: nur noch %u KB Speicher frei (Block %u KB)", ESP.getFreeHeap() / 1024,
+         ESP.getMaxAllocHeap() / 1024);
+  }
+  if (now - dgBeat > 15000 && now - lastHangWarn > 60000) {
+    lastHangWarn = now;
+    dlog("[Diag] WARNUNG: Audio-Task reagiert seit %lu s nicht", (unsigned long)((now - dgBeat) / 1000));
+  }
 
   // Hotspot läuft lange ohne Besucher, aber ein WLAN ist gespeichert
   // (z. B. Router war beim Einschalten aus): erneut verbinden versuchen

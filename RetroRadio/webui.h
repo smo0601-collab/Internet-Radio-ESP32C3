@@ -25,6 +25,7 @@ ul{list-style:none;padding:0;margin:0}li{display:flex;gap:6px;align-items:center
 li .n{flex:1;cursor:pointer}li.on .n{font-weight:bold;color:var(--wood)}
 .ed li input{padding:6px}.ed li button{padding:6px 9px}
 input[type=range]{padding:0;accent-color:var(--wood2)}
+pre.diag{background:#2a1d12;color:#f4ead2;padding:8px;border-radius:6px;font:11px/1.35 Menlo,Consolas,monospace;white-space:pre-wrap;word-break:break-word;max-height:360px;overflow:auto;margin:6px 0 0}
 )CSS";
 
 // ---------------------------------------------------------------------------
@@ -108,6 +109,16 @@ const char MAIN_HTML[] = R"HTML(<!DOCTYPE html><html lang="de"><head><meta chars
 <div class="msg" id="um"></div>
 <div class="row" style="margin-top:14px"><button class="bad" onclick="if(confirm('Neu starten?'))post('/api/restart','','um')">Neu starten</button></div></div>
 
+<div class="card"><h2>Diagnose</h2>
+<p class="small">Hilft bei Aussetzern, Abst&uuml;rzen und Update-Problemen. &bdquo;Puffer leer&ldquo; = Netz/Funk zu langsam, &bdquo;Ausgabe blockiert&ldquo; = Prozessor &uuml;berlastet. Das Protokoll &uuml;bersteht Abst&uuml;rze und Neustarts.</p>
+<pre class="diag" id="dg">&hellip;</pre>
+<div class="row" style="margin-top:8px"><button class="alt" onclick="showLog()">Protokoll anzeigen</button>
+<button class="alt" onclick="location.href='/api/log?dl=1'">Herunterladen</button></div>
+<div class="row" style="margin-top:8px"><button class="alt" onclick="showLog(1)">Absturz-Protokoll</button>
+<button class="bad" onclick="if(confirm('Protokoll und Zähler löschen?'))post('/api/diag/reset','','dm')">L&ouml;schen</button></div>
+<div class="msg" id="dm"></div>
+<pre class="diag" id="lg" style="display:none"></pre></div>
+
 <p class="small" style="color:var(--cream);text-align:center" id="ver"></p>
 </div>
 <script>
@@ -140,5 +151,7 @@ function upd(){let f=$('fw').files[0];if(!f){$('um').textContent='Bitte Datei w�
  let fd=new FormData();fd.append('fw',f,f.name);let x=new XMLHttpRequest();x.open('POST','/update');
  x.upload.onprogress=e=>$('um').textContent='Hochladen ... '+Math.round(e.loaded*100/e.total)+' %';
  x.onload=()=>$('um').textContent=x.responseText;x.onerror=()=>$('um').textContent='Fehler beim Hochladen';x.send(fd)}
-loadSt();setInterval(poll,2500);
+function diag(){fetch('/api/diag').then(r=>r.text()).then(t=>$('dg').textContent=t).catch(()=>{})}
+function showLog(c){fetch('/api/log'+(c?'?crash=1':'')).then(r=>r.text()).then(t=>{let l=$('lg');l.style.display='block';l.textContent=t;l.scrollTop=l.scrollHeight})}
+loadSt();setInterval(poll,2500);diag();setInterval(diag,5000);
 </script></body></html>)HTML";
