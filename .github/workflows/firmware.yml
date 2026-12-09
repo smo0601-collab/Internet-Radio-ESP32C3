@@ -8,7 +8,9 @@
 #   RetroRadio_<Version>_erstinstallation.bin  komplettes Image, per USB an 0x0
 #   RetroRadio_<Version>_komplett.zip          Projekt (Sketch, Gehäuse, Doku)
 #   RetroRadio_Gehaeuse.3mf, RetroRadio_Anleitung.pdf
+#   RetroRadio_<Version>_debug.elf             Programm mit Symbolen (Absturzanalyse)
 # Text des Releases: releases/<Version>/LIESMICH.md (falls vorhanden).
+# Manuell mit "ref" lässt sich ein älterer Stand neu bauen (z. B. um dessen .elf zu erhalten).
 # Gibt es das Release schon, werden nur die Dateien und der Text aktualisiert.
 name: Firmware bauen
 
@@ -22,6 +24,11 @@ on:
       - "releases/**"
       - ".github/workflows/firmware.yml"
   workflow_dispatch:
+    inputs:
+      ref:
+        description: "Commit/Tag, der gebaut werden soll (leer = aktueller Stand)"
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -36,6 +43,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
 
       - name: Version aus dem Sketch lesen
         id: ver
@@ -67,6 +76,7 @@ jobs:
           mkdir -p dist
           cp build/RetroRadio.ino.bin        "dist/RetroRadio_${VER}_update.bin"
           cp build/RetroRadio.ino.merged.bin "dist/RetroRadio_${VER}_erstinstallation.bin"
+          cp build/RetroRadio.ino.elf        "dist/RetroRadio_${VER}_debug.elf"   # Symbole für Absturzanalyse
           cp gehaeuse/RetroRadio_Gehaeuse.3mf dist/
           cp docs/RetroRadio_Anleitung.pdf    dist/
           git archive --format=zip --prefix="RetroRadio_${VER}/" -o "dist/RetroRadio_${VER}_komplett.zip" HEAD
