@@ -300,14 +300,14 @@ def make_shell():
     zb, zt = AMP_Z_BOT, AMP_Z_BOT + AMP_PCB_T
     zr = zb - 1.0                                      # Unterkante der Schienen
     a = Manifold()
-    for (wx0, wx1, lx0, lx1) in [(ax0 - 0.3 - 1.4, ax0 - 0.3, ax0 - 0.3, ax0 + 0.9),
-                                 (ax1 + 0.3, ax1 + 0.3 + 1.4, ax1 - 0.9, ax1 + 0.3)]:
+    for (wx0, wx1, lx0, lx1) in [(ax0 - 0.3 - 1.4, ax0 - 0.3, ax0 - 0.8, ax0 + 0.9),     # Lippen greifen 0,5 mm
+                                 (ax1 + 0.3, ax1 + 0.3 + 1.4, ax1 - 0.9, ax1 + 0.8)]:    # in die Wand (sauber verbunden)
         hz = H + 1 - zr
         prof = [(ay0 - 1.2, zr), (ay_lip, zr), (ay_lip, H + 1), (ay0 - 1.2 - hz, H + 1)]
         a += _yz_prism(prof, wx0, wx1)
-        a += box(lx0, lx1, ay0 - 1.2, ay_lip, zr, zb - t)            # Lippe unten
-        a += box(lx0, lx1, ay0 - 1.2, ay_lip, zt + t, zt + 1.0)       # Lippe oben
-        a += box(lx0, lx1, ay0 - 1.2, ay0, zr, zt + 1.0)              # Anschlag vorn
+        a += box(lx0, lx1, ay0 - 1.0, ay_lip, zr + 0.01, zb - t)     # Lippe unten
+        a += box(lx0, lx1, ay0 - 1.0, ay_lip, zt + t, zt + 1.0)       # Lippe oben
+        a += box(lx0, lx1, ay0 - 1.0, ay0, zr + 0.01, zt + 1.0)       # Anschlag vorn
     shell = shell + (a ^ inner_clip)
 
     # --- Füße (zwei Leisten)
