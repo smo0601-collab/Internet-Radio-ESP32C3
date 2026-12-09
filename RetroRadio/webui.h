@@ -27,11 +27,13 @@ li .n{flex:1;cursor:pointer}li.on .n{font-weight:bold;color:var(--wood)}
 input[type=range]{padding:0;accent-color:var(--wood2)}
 pre.diag{background:#2a1d12;color:#f4ead2;padding:8px;border-radius:6px;font:11px/1.35 Menlo,Consolas,monospace;white-space:pre-wrap;word-break:break-word;max-height:360px;overflow:auto;margin:6px 0 0}
 .tabs{display:flex;gap:4px;margin:0 0 12px;flex-wrap:wrap}
-.tabs button{flex:1;min-width:0;padding:9px 4px;background:#4e2c15;color:#e9d9b4;border-radius:8px 8px 0 0;font-size:.9em;box-shadow:inset 0 -3px 0 #3b2010}
+.tabs button{flex:1;min-width:0;padding:9px 2px;background:#4e2c15;color:#e9d9b4;border-radius:8px 8px 0 0;font-size:.8em;box-shadow:inset 0 -3px 0 #3b2010}
 .tabs button.on{background:var(--cream);color:var(--wood);box-shadow:inset 0 3px 0 var(--brass)}
 .tab{display:none}.tab.on{display:block}
 .times{display:flex;gap:8px}.times>div{flex:1}
 a{color:var(--wood2)}
+.dsp label{display:flex;gap:10px;align-items:flex-start;margin:0;padding:9px 4px;border-bottom:1px dashed #cdbb93;font-size:1em;cursor:pointer}
+.dsp input{width:auto;margin-top:4px}.dsp b{display:block}.dsp span{font-size:.8em;opacity:.75}
 )CSS";
 
 // ---------------------------------------------------------------------------
@@ -83,7 +85,7 @@ const char MAIN_HTML[] = R"HTML(<!DOCTYPE html><html lang="de"><head><meta chars
 <label>Lautst&auml;rke <span id="vv"></span></label>
 <input type="range" id="vol" min="0" max="20" oninput="vv.textContent=this.value" onchange="cmd('vol','&v='+this.value)"></div>
 
-<div class="tabs" id="tabs"><button data-t="radio">Sender</button><button data-t="edit">Liste</button><button data-t="set">Zeiten</button><button data-t="sys">System</button><button data-t="diag">Diagnose</button></div>
+<div class="tabs" id="tabs"><button data-t="radio">Sender</button><button data-t="edit">Liste</button><button data-t="disp">Anzeige</button><button data-t="set">Zeiten</button><button data-t="sys">System</button><button data-t="diag">Diagnose</button></div>
 
 <div class="tab" id="t-radio"><div class="card"><h2>Sender</h2><ul id="list"></ul><p class="small" id="info" style="margin-top:8px"></p></div></div>
 
@@ -92,6 +94,10 @@ const char MAIN_HTML[] = R"HTML(<!DOCTYPE html><html lang="de"><head><meta chars
 <ul class="ed" id="ed"></ul>
 <div class="row" style="margin-top:8px"><button class="alt" onclick="add()">+ Sender</button><button onclick="saveSt()">Speichern</button></div>
 <div class="msg" id="sm"></div></div></div>
+
+<div class="tab" id="t-disp"><div class="card"><h2>Anzeige am Radio</h2>
+<div class="dsp" id="dsp"></div>
+<p class="small" style="margin-top:8px">Auch am Radio w&auml;hlbar: Men&uuml; &rarr; Anzeige. Beim Senderwechsel erscheint kurz die Senderskala.</p></div></div>
 
 <div class="tab" id="t-set"><div class="card"><h2>An- und Auszeit</h2>
 <p class="small">Jeden Tag zur Auszeit aus, zur Anzeit wieder an. Die Uhrzeit holt sich das Radio aus dem Internet. <span id="clk"></span></p>
@@ -136,7 +142,7 @@ const char MAIN_HTML[] = R"HTML(<!DOCTYPE html><html lang="de"><head><meta chars
 let S={},ST=[],T='radio',schedInit=0;const $=id=>document.getElementById(id),enc=encodeURIComponent;
 function esc(s){return s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
 function tab(t){if(!$('t-'+t))t='radio';T=t;document.querySelectorAll('.tab').forEach(e=>e.classList.toggle('on',e.id=='t-'+t));
- document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b.dataset.t==t));history.replaceState(null,'','#'+t);if(t=='diag')diag()}
+ document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b.dataset.t==t));history.replaceState(null,'','#'+t);if(t=='diag')diag();if(t=='disp'&&S.ver)drawDsp()}
 document.querySelectorAll('#tabs button').forEach(b=>b.onclick=()=>tab(b.dataset.t));
 function cmd(c,x){return fetch('/api/cmd?c='+c+(x||''),{method:'POST'}).then(poll)}
 function post(u,b,m){fetch(u,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:b})
@@ -147,7 +153,7 @@ function poll(){return fetch('/api/status').then(r=>r.json()).then(s=>{S=s;
  $('pp').innerHTML=s.play?'&#9632;':'&#9654;';
  if(document.activeElement!==$('vol')){$('vol').value=s.vol;$('vv').textContent=s.vol}
  if(document.activeElement!==$('sl'))$('sl').value=s.sleep;
- if(!schedInit){schedInit=1;$('sm0').value=s.sch;$('son').value=s.son;$('soff').value=s.soff}
+ if(!schedInit){schedInit=1;drawDsp();$('sm0').value=s.sch;$('son').value=s.son;$('soff').value=s.soff}
  $('clk').textContent=s.time?'Jetzt: '+s.time+' Uhr.':'Uhrzeit noch nicht verfügbar.';
  $('info').textContent='WLAN '+s.ssid+' · '+s.rssi+' dBm · '+s.ip+' · Puffer '+s.bufkb+' KB ('+s.buf+' %)';
  $('fv').textContent='v'+s.ver;
@@ -170,6 +176,10 @@ function upd(){let f=$('fw').files[0],m=$('um');if(!f){m.textContent='Bitte Date
  x.upload.onprogress=e=>m.textContent=e.loaded<e.total?'Hochladen ... '+Math.round(e.loaded*100/e.total)+' %':'Wird geschrieben und geprüft ...';
  x.onload=()=>{m.textContent=x.status==401?'Nicht angemeldet: Seite neu laden, anmelden und erneut versuchen.':x.responseText;if(x.status==200)setTimeout(()=>location.reload(),12000)};
  x.onerror=()=>m.textContent='Verbindung abgebrochen. Nach dem Neustart unter Diagnose → Protokoll anzeigen nachsehen.';x.send(fd)})}
+const DSP=[['Klassisch','Sendername, Titel als Lauftext und Senderskala'],['Große Uhr','Uhrzeit groß, darunter Sender und Titel'],
+ ['VU-Meter','Analoges Zeigerinstrument, folgt der Musik'],['Equalizer','16 Pegelbalken mit Spitzenwert-Anzeige'],
+ ['Zeichenregen','Fallende Zeichen, Sender in der Mitte'],['Snake','Eine Schlange fährt von selbst, frisst Punkte und wächst']];
+function drawDsp(){$('dsp').innerHTML=DSP.map((d,i)=>'<label><input type="radio" name="ds" value="'+i+'"'+(S.disp==i?' checked':'')+' onchange="cmd(\'disp\',\'&s='+i+'\')"><div><b>'+d[0]+'</b><span>'+d[1]+'</span></div></label>').join('')}
 function diag(){fetch('/api/diag').then(r=>r.text()).then(t=>$('dg').textContent=t).catch(()=>{})}
 function showLog(c){fetch('/api/log'+(c?'?crash=1':'')).then(r=>r.text()).then(t=>{let l=$('lg');l.style.display='block';l.textContent=t;l.scrollTop=l.scrollHeight})}
 tab(location.hash.slice(1)||'radio');loadSt();setInterval(poll,2500);setInterval(()=>{if(T=='diag')diag()},5000);

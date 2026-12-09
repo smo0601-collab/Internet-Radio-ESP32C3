@@ -55,7 +55,7 @@
 #include <ArduinoOTA.h>
 #include <LittleFS.h>
 #include <vector>
-#define FW_VERSION "1.8.1"
+#define FW_VERSION "1.9.0"
 #include "webui.h"
 
 #include "AudioFileSourceICYStream.h"
@@ -211,6 +211,10 @@ uint16_t schedOff  = 22 * 60;
 int8_t   schedLast = -1;            // zuletzt erkannter Zustand: 0 = An-Zeit, 1 = Aus-Zeit
 bool     dispSleep = false;         // Display laut Zeitplan aus
 uint32_t dispWakeUntil = 0;         // per Taste kurz eingeschaltet
+// Anzeige-Stil des Radio-Bildschirms
+#define DISP_N 6
+uint8_t  dispStyle = 0;             // 0 Klassisch, 1 Uhr, 2 VU-Meter, 3 Equalizer, 4 Zeichenregen, 5 Snake
+const char *DISP_NAMES[DISP_N] = { "Klassisch", "Grosse Uhr", "VU-Meter", "Equalizer", "Zeichenregen", "Snake" };
 bool standby    = false;
 uint32_t saveAt = 0;
 
@@ -416,7 +420,19 @@ void diagSummary() {
 // ===========================================================================
 //                               AUDIO-TASK
 // ===========================================================================
-static AudioOutputI2S            *aOut = nullptr;
+// I2S-Ausgabe, die nebenbei den Spitzenpegel misst (für VU-Meter und Equalizer)
+class LevelI2S : public AudioOutputI2S {
+public:
+  volatile int32_t peak = 0;
+  bool ConsumeSample(int16_t s[2]) override {
+    int32_t a = s[0] < 0 ? -(int32_t)s[0] : s[0];
+    int32_t b = s[1] < 0 ? -(int32_t)s[1] : s[1];
+    if (b > a) a = b;
+    if (a > peak) peak = a;
+    return AudioOutputI2S::ConsumeSample(s);
+  }
+};
+static LevelI2S                  *aOut = nullptr;
 static AudioGeneratorMP3a        *aMp3 = nullptr;
 static AudioFileSourceICYStream  *aSrc = nullptr;
 static uint8_t                   *aBufMem = nullptr;
@@ -603,7 +619,7 @@ static void audioTask(void *) {
   if (!aBufMem) { bufSize = 16 * 1024; aBufMem = (uint8_t *)malloc(bufSize); }
   dlog("[Audio] Stream-Puffer: %u KB (ca. %u s bei 128 kbit/s), freier Heap danach: %u\n",
                 bufSize / 1024, bufSize / 16000, ESP.getFreeHeap());
-  aOut = new AudioOutputI2S();
+  aOut = new LevelI2S();
   aOut->SetBuffers(I2S_DMA_BUFS, I2S_DMA_BYTES);
   aOut->SetPinout(PIN_I2S_BCLK, PIN_I2S_LRC, PIN_I2S_DOUT);
   aOut->SetOutputModeMono(true);
@@ -787,7 +803,7 @@ static bool pollKeys(KeyEvent &e) {
 //                                ANZEIGE / UI
 // ===========================================================================
 enum Screen : uint8_t { SCR_RADIO, SCR_MENU, SCR_STATIONS, SCR_WIFI_SCAN,
-                        SCR_WIFI_PASS, SCR_CONTRAST, SCR_SLEEP, SCR_INFO, SCR_PORTAL };
+                        SCR_WIFI_PASS, SCR_CONTRAST, SCR_SLEEP, SCR_INFO, SCR_PORTAL, SCR_DISP };
 Screen screen = SCR_RADIO;
 bool   dirty  = true;
 
@@ -814,9 +830,9 @@ const char CHARSET[] =
   " !\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~";
 const int CHARSET_LEN = sizeof(CHARSET) - 1;
 
-const char *MENU_ITEMS[] = { "Senderliste", "WLAN per Handy", "WLAN per Tasten",
+const char *MENU_ITEMS[] = { "Senderliste", "WLAN per Handy", "WLAN per Tasten", "Anzeige",
                              "Helligkeit", "Schlaf-Timer", "Info", "Standby" };
-const int MENU_N = 7;
+const int MENU_N = 8;
 
 // ------------------------------------------------------------------------
 static void drawWifiIcon(int x, int y) {               // y = Unterkante
@@ -852,7 +868,220 @@ static void drawDial(int sel) {
   u8g2.drawStr(x1 - 6, 63, "UKW");
 }
 
+static const char *statusLine() {
+  if (pendingStation >= 0)             return "";
+  if (playState == PS_CONNECTING)      return "Verbinde ...";
+  if (playState == PS_BUFFERING)       { static char b[24]; snprintf(b, sizeof(b), "Puffere %u %%", bufPct); return b; }
+  if (playState == PS_ERROR)           return WiFi.status() == WL_CONNECTED ? "Sender nicht erreichbar" : "Kein WLAN";
+  if (playState == PS_STOPPED)         return "Gestoppt";
+  return titleCopy;
+}
+
+static const char *curName() {
+  int shown = pendingStation >= 0 ? pendingStation : curStation;
+  return shown < NUM_STATIONS ? stations[shown].name.c_str() : "-";
+}
+
+// Lauftext-Zeile (nutzt scrollX aus loop())
+static void drawTitleRow(int yTop, int yBase) {
+  u8g2.setFont(u8g2_font_6x10_tf);
+  const char *line = statusLine();
+  int tw = u8g2.getUTF8Width(line);
+  u8g2.setClipWindow(0, yTop, 127, yBase + 2);
+  if (tw <= 128) u8g2.drawUTF8((128 - tw) / 2, yBase, line);
+  else {
+    u8g2.drawUTF8(-scrollX, yBase, line);
+    u8g2.drawUTF8(-scrollX + tw + 24, yBase, line);
+  }
+  u8g2.setMaxClipWindow();
+}
+
+static void drawNameSmall(int y) {
+  u8g2.setFont(u8g2_font_6x10_tf);
+  const char *nm = curName();
+  int w = u8g2.getUTF8Width(nm);
+  if (w > 128) { u8g2.setFont(u8g2_font_5x8_tf); w = u8g2.getUTF8Width(nm); }
+  u8g2.drawUTF8(max(0, (128 - w) / 2), y, nm);
+}
+
+// Lautstärke-Balken unten (für alle Stile), true = gezeichnet
+static bool drawVolumeBar() {
+  if (millis() >= volShownUntil) return false;
+  u8g2.setDrawColor(0); u8g2.drawBox(0, 52, 128, 12); u8g2.setDrawColor(1);
+  u8g2.drawFrame(6, 53, 116, 10);
+  u8g2.drawBox(8, 55, 112 * volume / VOL_MAX, 6);
+  return true;
+}
+
+// Pegel 0..1 aus dem Audio-Task, mit Rückfall wie bei einem Zeigerinstrument
+static float audioLevel() {
+  static float lvl = 0;
+  int32_t p = aOut ? aOut->peak : 0;
+  if (aOut) aOut->peak = 0;
+  float x = playState == PS_PLAYING ? p / 32768.0f : 0;
+  lvl = x > lvl ? x : lvl * 0.88f;
+  return lvl;
+}
+
+// ---- Stil 1: große Uhr
+static void drawClock() {
+  drawNameSmall(9);
+  struct tm t;
+  char b[8] = "--:--";
+  if (getLocalTime(&t, 0) && t.tm_year >= 120) strftime(b, sizeof(b), "%H:%M", &t);
+  u8g2.setFont(u8g2_font_logisoso28_tn);
+  u8g2.drawStr((128 - u8g2.getStrWidth(b)) / 2, 45, b);
+  if (!drawVolumeBar()) drawTitleRow(52, 62);
+}
+
+// ---- Stil 2: analoges VU-Meter
+static void drawVU() {
+  drawNameSmall(8);
+  static float needle = 0;
+  float l = audioLevel();
+  float db = l > 0.0001f ? 20.0f * log10f(l) : -60;
+  float target = constrain((db + 30.0f) / 33.0f, 0.0f, 1.0f);     // -30 dB .. +3 dB
+  needle += (target - needle) * (target > needle ? 0.5f : 0.15f);  // schnell hoch, langsam zurück
+  const int cx = 64, cy = 92, r = 78;
+  u8g2.drawFrame(0, 11, 128, 53);
+  // Skala: 11 Striche von -30 dB bis +3 dB (3,3 dB je Strich), roter Bereich ab 0 dB dicker
+  static const char *LBL[11] = { "-30", 0, 0, "-20", 0, 0, "-10", 0, 0, "0", "+3" };
+  u8g2.setFont(u8g2_font_4x6_tf);
+  for (int i = 0; i <= 10; i++) {
+    float a = (-48 + i * 9.6f) * PI / 180, sa = sinf(a), ca = cosf(a);
+    int len = LBL[i] ? 6 : 3;
+    for (int w = 0; w < (i >= 9 ? 3 : 1); w++)
+      u8g2.drawLine(cx + (r - len) * sa + w, cy - (r - len) * ca, cx + r * sa + w, cy - r * ca);
+    if (LBL[i]) {
+      int lx = cx + (r - 13) * sa, ly = cy - (r - 13) * ca;
+      u8g2.drawStr(lx - u8g2.getStrWidth(LBL[i]) / 2, ly + 3, LBL[i]);
+    }
+  }
+  u8g2.drawStr(4, 60, "dB");
+  u8g2.setFont(u8g2_font_6x10_tf);
+  u8g2.drawStr(57, 54, "VU");
+  float a = (-48 + needle * 96) * PI / 180;
+  u8g2.drawLine(cx, 63, cx + (r - 2) * sinf(a), cy - (r - 2) * cosf(a));
+  u8g2.drawLine(cx + 1, 63, cx + 1 + (r - 2) * sinf(a), cy - (r - 2) * cosf(a));
+  u8g2.drawDisc(cx, 63, 4);
+  drawVolumeBar();
+}
+
+// ---- Stil 3: Equalizer-Balken (folgen dem Pegel, jede Frequenzgruppe tanzt etwas anders)
+static void drawEQ() {
+  drawNameSmall(8);
+  const int N = 16;
+  static float h[N], pk[N];
+  static uint8_t pkHold[N];
+  float l = audioLevel();
+  float base = l > 0.0001f ? constrain((20.0f * log10f(l) + 36.0f) / 36.0f, 0.0f, 1.0f) : 0;
+  for (int i = 0; i < N; i++) {
+    float shape = 1.0f - fabsf(i - 4.5f) / 16.0f;                     // Bass etwas kräftiger
+    float v = base * shape * (0.55f + (esp_random() % 1000) / 2200.0f);
+    h[i] = v > h[i] ? v : h[i] * 0.8f;
+    if (h[i] >= pk[i]) { pk[i] = h[i]; pkHold[i] = 6; }
+    else if (pkHold[i]) pkHold[i]--;
+    else pk[i] = max(0.0f, pk[i] - 0.04f);
+    int x = 2 + i * 8, hh = (int)(h[i] * 38), py = 50 - (int)(pk[i] * 38);
+    for (int y = 50; y > 50 - hh; y -= 3) u8g2.drawBox(x, y - 1, 6, 2);   // Segmente
+    u8g2.drawHLine(x, py - 1, 6);
+  }
+  if (!drawVolumeBar()) drawTitleRow(52, 62);
+}
+
+// ---- Stil 4: Zeichenregen (fallende Zeichen, Sender in der Mitte)
+static void drawRain() {
+  const int COLS = 21;
+  static int8_t head[COLS], len[COLS], spd[COLS], tick[COLS];
+  static char ch[COLS][11];
+  static bool init = false;
+  if (!init) {
+    init = true;
+    for (int c = 0; c < COLS; c++) { head[c] = -(int8_t)(esp_random() % 12); len[c] = 4 + esp_random() % 6; spd[c] = 1 + esp_random() % 3; }
+  }
+  u8g2.setFont(u8g2_font_4x6_tf);
+  for (int c = 0; c < COLS; c++) {
+    if (++tick[c] >= spd[c]) {
+      tick[c] = 0; head[c]++;
+      for (int k = 9; k > 0; k--) ch[c][k] = ch[c][k - 1];
+      ch[c][0] = "0123456789ABCDEFXZ<>=+*:"[esp_random() % 24];
+      if (head[c] - len[c] > 10) { head[c] = -(int8_t)(esp_random() % 8); len[c] = 4 + esp_random() % 6; spd[c] = 1 + esp_random() % 3; }
+    }
+    for (int k = 0; k < len[c]; k++) {
+      int row = head[c] - k;
+      if (row < 0 || row > 10) continue;
+      char t[2] = { ch[c][k] ? ch[c][k] : '0', 0 };
+      if (k == 0) { u8g2.drawBox(c * 6, row * 6, 5, 6); u8g2.setDrawColor(0); u8g2.drawStr(c * 6 + 1, row * 6 + 5, t); u8g2.setDrawColor(1); }
+      else if (k < len[c] - 1 || (esp_random() & 1)) u8g2.drawStr(c * 6 + 1, row * 6 + 5, t);
+    }
+  }
+  // Sender in einem Kasten
+  u8g2.setFont(u8g2_font_7x13B_tf);
+  const char *nm = curName();
+  if (u8g2.getUTF8Width(nm) > 114) u8g2.setFont(u8g2_font_6x10_tf);
+  if (u8g2.getUTF8Width(nm) > 114) u8g2.setFont(u8g2_font_5x8_tf);
+  int w = min(124, (int)u8g2.getUTF8Width(nm) + 10);
+  u8g2.setDrawColor(0); u8g2.drawBox((128 - w) / 2, 17, w, 18); u8g2.setDrawColor(1);
+  u8g2.drawFrame((128 - w) / 2, 17, w, 18);
+  u8g2.setClipWindow((128 - w) / 2 + 2, 18, (128 + w) / 2 - 3, 34);
+  u8g2.drawUTF8(max((128 - w) / 2 + 5, (128 - (int)u8g2.getUTF8Width(nm)) / 2), 30, nm);
+  u8g2.setMaxClipWindow();
+  if (!drawVolumeBar()) {
+    u8g2.setDrawColor(0); u8g2.drawBox(0, 52, 128, 12); u8g2.setDrawColor(1);
+    drawTitleRow(52, 62);
+  }
+}
+
+// ---- Stil 5: Snake (fährt von selbst, frisst Punkte, wächst)
+static void drawSnake() {
+  const int GW = 31, GH = 9, CS = 4, X0 = 2, Y0 = 13;
+  static int8_t sx[64], sy[64];
+  static int n = 0, fx = 0, fy = 0, dx = 1, dy = 0;
+  auto occupied = [&](int x, int y) { for (int i = 0; i < n; i++) if (sx[i] == x && sy[i] == y) return true; return false; };
+  auto newFood = [&]() { do { fx = esp_random() % GW; fy = esp_random() % GH; } while (occupied(fx, fy)); };
+  if (n == 0) { n = 4; for (int i = 0; i < n; i++) { sx[i] = 8 - i; sy[i] = 4; } dx = 1; dy = 0; newFood(); }
+  // Richtung: zum Futter, ohne in Wand oder sich selbst zu fahren
+  int cand[4][2] = { {dx, dy}, {dy, -dx}, {-dy, dx}, {-dx, -dy} };
+  int best = -1, bestD = 9999;
+  for (int k = 0; k < 3; k++) {
+    int nx = sx[0] + cand[k][0], ny = sy[0] + cand[k][1];
+    if (nx < 0 || ny < 0 || nx >= GW || ny >= GH || occupied(nx, ny)) continue;
+    int d = abs(nx - fx) + abs(ny - fy) + (esp_random() % 3 == 0 ? 1 : 0);
+    if (d < bestD) { bestD = d; best = k; }
+  }
+  if (best < 0) { n = 0; return drawSnake(); }                     // festgefahren: neues Spiel
+  dx = cand[best][0]; dy = cand[best][1];
+  bool eat = sx[0] + dx == fx && sy[0] + dy == fy;
+  if (eat && n < 63) n++;
+  for (int i = n - 1; i > 0; i--) { sx[i] = sx[i - 1]; sy[i] = sy[i - 1]; }
+  sx[0] += dx; sy[0] += dy;
+  if (eat) { if (n >= 40) n = 0; else newFood(); }
+  drawNameSmall(9);
+  u8g2.drawFrame(X0 - 2, Y0 - 2, GW * CS + 4, GH * CS + 3);
+  for (int i = 0; i < n; i++) u8g2.drawBox(X0 + sx[i] * CS, Y0 + sy[i] * CS, CS - 1, CS - 1);
+  u8g2.drawFrame(X0 + fx * CS, Y0 + fy * CS, CS - 1, CS - 1);
+  if (!drawVolumeBar()) drawTitleRow(52, 62);
+}
+
+static void drawClassic();
 static void drawRadio() {
+  if (pendingStation >= 0 || dispStyle == 0) { drawClassic(); return; }   // beim Senderwechsel immer die Skala
+  switch (dispStyle) {
+    case 1: drawClock(); break;
+    case 2: drawVU(); break;
+    case 3: drawEQ(); break;
+    case 4: drawRain(); break;
+    default: drawSnake(); break;
+  }
+}
+
+static void setDispStyle(int s) {
+  dispStyle = constrain(s, 0, DISP_N - 1);
+  prefs.putUChar("dStyle", dispStyle);
+  dirty = true;
+}
+
+static void drawClassic() {
   char hdr[24];
   int shown = pendingStation >= 0 ? pendingStation : curStation;
   snprintf(hdr, sizeof(hdr), "%02d/%02d", shown + 1, NUM_STATIONS);
@@ -880,21 +1109,7 @@ static void drawRadio() {
   u8g2.drawUTF8(max(0, (128 - w) / 2), 26, nm);
 
   // Zeile 2: Titel (Lauftext) bzw. Status
-  u8g2.setFont(u8g2_font_6x10_tf);
-  const char *line = titleCopy;
-  if (pendingStation >= 0)               line = "";
-  else if (playState == PS_CONNECTING)   line = "Verbinde ...";
-  else if (playState == PS_BUFFERING)    { static char b[24]; snprintf(b, sizeof(b), "Puffere %u %%", bufPct); line = b; }
-  else if (playState == PS_ERROR)        line = WiFi.status() == WL_CONNECTED ? "Sender nicht erreichbar" : "Kein WLAN";
-  else if (playState == PS_STOPPED)      line = "Gestoppt";
-  int tw = u8g2.getUTF8Width(line);
-  u8g2.setClipWindow(0, 30, 127, 41);
-  if (tw <= 128) u8g2.drawUTF8((128 - tw) / 2, 39, line);
-  else {
-    u8g2.drawUTF8(-scrollX, 39, line);
-    u8g2.drawUTF8(-scrollX + tw + 24, 39, line);
-  }
-  u8g2.setMaxClipWindow();
+  drawTitleRow(30, 39);
 
   // Lautstärke-Overlay oder Skala
   if (millis() < volShownUntil) {
@@ -927,6 +1142,7 @@ static void drawList(const char *title, int n, const char *(*item)(int), int mar
 
 static const char *stationItem(int i) { return stations[i].name.c_str(); }
 static const char *menuItem(int i)    { return MENU_ITEMS[i]; }
+static const char *dispItem(int i)    { return DISP_NAMES[i]; }
 static String netBuf;
 static const char *netItem(int i) {
   if (i == numNets) return "[Neu suchen]";
@@ -1039,6 +1255,7 @@ static void render() {
     case SCR_WIFI_PASS: drawPassword(); break;
     case SCR_CONTRAST:  drawContrast(); break;
     case SCR_SLEEP:     drawList("Schlaf-Timer", 5, sleepItem, -1); break;
+    case SCR_DISP:      drawList("Anzeige", DISP_N, dispItem, dispStyle); break;
     case SCR_INFO:      drawInfo(); break;
     case SCR_PORTAL:    drawPortal(); break;
   }
@@ -1456,6 +1673,7 @@ static void handleStatus() {
   j += ",\"bright\":"  + String(contrast);
   {
     int m;
+    j += ",\"disp\":" + String(dispStyle);
     j += ",\"sch\":" + String(schedMode) + ",\"son\":\"" + hhmm(schedOn) + "\",\"soff\":\"" + hhmm(schedOff) + "\"";
     j += ",\"time\":\"" + (nowMinutes(m) ? hhmm(m) : String("")) + "\"";
   }
@@ -1498,6 +1716,8 @@ static void handleCmd() {
     contrast = constrain(server.arg("v").toInt(), 0, 255);
     u8g2.setContrast(contrast);
     scheduleSave();
+  } else if (c == "disp") {
+    setDispStyle(server.arg("s").toInt());
   } else if (c == "sched") {
     auto parse = [](const String &v, uint16_t def) -> uint16_t {
       int h = v.substring(0, 2).toInt(), mi = v.substring(3, 5).toInt();
@@ -1784,10 +2004,11 @@ static void handleKey(const KeyEvent &e) {
           case 0: screen = SCR_STATIONS; listSel = curStation; listTop = 0; break;
           case 1: startPortal(); break;
           case 2: openWifiSetup(); break;
-          case 3: screen = SCR_CONTRAST; break;
-          case 4: screen = SCR_SLEEP; listSel = sleepSel; listTop = 0; break;
-          case 5: screen = SCR_INFO; infoPage = 0; break;
-          case 6: screen = SCR_RADIO; enterStandby(true); break;
+          case 3: screen = SCR_DISP; listSel = dispStyle; listTop = 0; break;
+          case 4: screen = SCR_CONTRAST; break;
+          case 5: screen = SCR_SLEEP; listSel = sleepSel; listTop = 0; break;
+          case 6: screen = SCR_INFO; infoPage = 0; break;
+          case 7: screen = SCR_RADIO; enterStandby(true); break;
         }
       }
       break;
@@ -1839,6 +2060,13 @@ static void handleKey(const KeyEvent &e) {
       break;
 
     // ---------------------------------------------------------- SCHLAF-TIMER
+    case SCR_DISP:
+      if (e.key == K_LEFT  && step) listSel = (listSel + DISP_N - 1) % DISP_N;
+      if (e.key == K_RIGHT && step) listSel = (listSel + 1) % DISP_N;
+      if (e.key == K_OK && e.ev == EV_SHORT) { setDispStyle(listSel); screen = SCR_RADIO; }
+      if (e.key == K_MENU) { screen = SCR_MENU; listSel = menuSel; }
+      break;
+
     case SCR_SLEEP:
       if (e.key == K_LEFT  && step) listSel = (listSel + 4) % 5;
       if (e.key == K_RIGHT && step) listSel = (listSel + 1) % 5;
@@ -1902,6 +2130,7 @@ void setup() {
   volume     = constrain(prefs.getInt("volume", VOL_DEFAULT), 0, VOL_MAX);
   contrast   = constrain(prefs.getInt("contrast", 200), 0, 255);
   schedMode  = min<uint8_t>(prefs.getUChar("schMode", 0), 2);
+  dispStyle  = min<uint8_t>(prefs.getUChar("dStyle", 0), DISP_N - 1);
   schedOn    = min<uint16_t>(prefs.getUShort("schOn", 7 * 60), 1439);
   schedOff   = min<uint16_t>(prefs.getUShort("schOff", 22 * 60), 1439);
   configTzTime(TZ_INFO, "pool.ntp.org", "time.google.com", "fritz.box");
@@ -2034,6 +2263,7 @@ void loop() {
   // periodisch neu zeichnen (Status, WLAN-Balken, Cursor, Overlay-Ende)
   static uint32_t lastDraw = 0;
   uint32_t period = screen == SCR_WIFI_PASS ? 200 : (playState == PS_BUFFERING ? 300 : 1000);
+  if (screen == SCR_RADIO && dispStyle >= 2 && pendingStation < 0) period = 70;   // Animationen ~14 Bilder/s
   if (now - lastDraw > period) dirty = true;
   static PlayState lastPs = PS_STOPPED;
   if (playState != lastPs) { lastPs = playState; dirty = true; }
