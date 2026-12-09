@@ -1,10 +1,10 @@
 # RetroRadio – Mini-Internetradio mit ESP32-C3
 
-![RetroRadio](docs/Front_Blende.png)
+![RetroRadio](docs/Gehaeuse_Front.png)
 
-Ein kleines Internetradio im Stil der 50er-Jahre mit ESP32-C3 SuperMini, 0,96"-OLED mit 4 Tasten, MAX98357A-Verstärker und 3-W-Lautsprecher. Das Gehäuse ist komplett 3D-druckbar. Bedient wird es am Gerät über 4 Tasten oder im Browser.
+Ein kleines Internetradio im Stil der 50er-Jahre mit ESP32-C3 SuperMini, 0,96"-OLED mit 4 Tasten, MAX98357A-Verstärker und 3-W-Lautsprecher. Das kompakte Gehäuse (102 × 67 × 44 mm) ist komplett 3D-druckbar. Bedient wird es am Gerät über 4 Tasten oder im Browser.
 
-**Version 1.5** · [Anleitung als PDF](docs/RetroRadio_Anleitung.pdf) · [Releases](../../releases)
+**Version 1.6** · [Anleitung als PDF](docs/RetroRadio_Anleitung.pdf) · [Releases](../../releases)
 
 ## Funktionen
 
@@ -13,7 +13,7 @@ Ein kleines Internetradio im Stil der 50er-Jahre mit ESP32-C3 SuperMini, 0,96"-O
 - **Einrichtung per Handy:** Hotspot „RetroRadio-Setup“ mit Einrichtungsseite, alternativ WLAN-Eingabe per Tasten
 - **Web-Oberfläche** mit Admin-Passwort: Sender bearbeiten, Lautstärke, Helligkeit, Schlaf-Timer, WLAN und Passwort ändern
 - **Updates ohne Kabel:** direkt aus der Arduino IDE über WLAN oder als .bin-Upload in der Web-Oberfläche
-- Retro-Gehäuse mit Halterungen für alle Platinen (keine Klebe-Montage im Inneren), Beschriftungsrahmen und Schiebeblende vor dem Display
+- Kompaktes Retro-Gehäuse mit gelochtem Lautsprechergrill, Display-Fenster und **4 losen Tastenkappen**, Halterungen für alle Platinen, ohne Stützen druckbar
 - Steckbar verkabelt mit Dupont-Kabeln, ohne Lötarbeiten an Kabeln
 
 ## Inhalt des Repositorys
@@ -22,7 +22,7 @@ Ein kleines Internetradio im Stil der 50er-Jahre mit ESP32-C3 SuperMini, 0,96"-O
 |---|---|
 | `RetroRadio/` | Arduino-Sketch: `RetroRadio.ino` und `webui.h` |
 | `gehaeuse/` | Druckdateien (`.3mf`, `.stl`) und das parametrische Modell `retroradio_case.py` |
-| `docs/` | Anleitung als PDF, Steckplan, Zeichnungen, Screenshots |
+| `docs/` | Anleitung als PDF, Steckplan, Gehäuse-Ansichten, Screenshots |
 
 ## Stückliste
 
@@ -34,8 +34,9 @@ Ein kleines Internetradio im Stil der 50er-Jahre mit ESP32-C3 SuperMini, 0,96"-O
 | Lautsprecher 70 × 30 × 15 mm, 3 W, 8 Ω | JST-Stecker abschneiden, Litzen in die Schraubklemme |
 | **14 Dupont-Kabel Buchse–Buchse, 10 cm** | ein 40er-Flachband-Set reicht |
 | **1 Dupont-Y-Kabel** (1 Buchse → 2 Buchsen) | für GND, siehe unten |
-| Sekundenkleber-Gel oder dünnes doppelseitiges Klebeband | für den Front-Aufsatz |
-| **6 × Blechschraube M3 × 8** | 4 × Rückwand, 2 × Display-Klemmbügel |
+| **4 × Blechschraube M3 × 8** | Rückwand |
+| **4 × Blechschraube M2 × 6** | Display-Modul auf die Schraubsäulen |
+| etwas Heißkleber | Lautsprecher, wahlweise Dupont-Stecker |
 
 **Warum ein Verstärker?** Der ESP32-C3 hat keinen eingebauten DAC und kann keinen 8-Ω-Lautsprecher treiben. Der MAX98357A nimmt das digitale I2S-Signal auf und liefert an 5 V etwa 1,8 W an 8 Ω.
 
@@ -147,73 +148,60 @@ Hinweise:
 
 Ohne Arduino IDE geht es auch über die **Web-Oberfläche**: in der IDE *Sketch → Kompilierte Binärdatei exportieren* und die `RetroRadio.ino.bin` unter **Firmware-Update** hochladen.
 
-## Gehäuse drucken
+## Gehäuse
 
-![Gehäuse-Ansichten](docs/Vorschau.png)
+![Gehäuse-Ansichten](docs/Gehaeuse_Ansichten.png)
 
-Dateien in `gehaeuse/` (Bilder und Zeichnungen in `docs/`):
+Außenmaß **102 × 67 × 44 mm** (B × H × T) plus 2 mm Füße. Das ist rund 40 % weniger Volumen als das erste Gehäuse.
+- **Lautsprecher:** liegt waagerecht unten hinter dem gelochten Grill. Die Kalotte sitzt mittig hinter dem Lochfeld.
+- **Display-Modul:** sitzt darüber rechts auf 4 Schraubsäulen.
+- **Platinen:** ESP32 und Verstärker stecken unten hinten in Schiebehalterungen.
+- **Dupont-Kabel:** Über ihnen ist rund 30 mm Platz für senkrecht aufgesteckte Dupont-Stecker. Hinter der Stiftleiste des Displays (Oberkante) ist Platz für dessen Stecker.
 
-- `RetroRadio_Gehaeuse.3mf`: alle 4 Teile auf einer Platte, druckfertig ausgerichtet (Schale, Rückwand, 2 Display-Klemmbügel)
-- `RetroRadio_Schale.stl`, `RetroRadio_Rueckwand.stl`, `RetroRadio_Display_Klemmbuegel.stl` (2× drucken): einzeln
-- `RetroRadio_Front_Aufsatz.3mf`: Beschriftungsrahmen, Schiebeblende, Endstopper (separat drucken)
-- `docs/Rahmen_Zeichnung.png`: Maßzeichnung des Rahmens zum Vergleich mit deinem Display-Modul
+### Dateien (`gehaeuse/`)
+
+- `RetroRadio_Gehaeuse.3mf`: alle Teile auf einer Platte (Schale, Rückwand, 4 Tastenkappen), druckfertig ausgerichtet, ca. 102 × 153 mm. Passt auch auf 180-mm-Drucker wie den A1 mini.
+- `RetroRadio_Schale.stl`, `RetroRadio_Rueckwand.stl`, `RetroRadio_Tastenkappen.stl`: einzeln
 - `retroradio_case.py`: parametrisches Modell. Maße oben anpassen, dann `python3 retroradio_case.py`.
 
-Außenmaß: 136 × 72 × 48 mm (B × H × T), plus 2,5 mm Füße.
+### Drucken
 
-**Druckplatte:** Alle Teile zusammen brauchen ca. 196 × 155 mm. Das passt auf 220er-Drucker (Ender 3, Bambu A1/P1/X1, Prusa MK3/MK4). Bei kleineren Druckbetten (z. B. A1 mini) druckst du die Teile einzeln, jedes passt auch auf 180 × 180 mm.
+PLA oder PETG, 0,2 mm Schichthöhe (Tastenkappen besser 0,12 mm), 3 Wandlinien, 15 % Infill, **keine Stützen**.
+- **Schale:** mit der Front auf dem Druckbett. Rundungen, Fasen und Schraubdome sind so geformt, dass nichts überhängt.
+- **Rückwand:** mit der Außenseite nach unten.
+- **Tastenkappen:** mit dem Kopf nach unten. Die Symbole ▲ ▼ OK ≡ sind in den Kopf graviert.
 
-**Druck:** PLA/PETG, 0,2 mm Schichthöhe, 3 Wandlinien, 15 % Infill, **keine Stützen**. Die Schale liegt mit der Front auf dem Druckbett, die Rückwand mit der Außenseite, die Klemmbügel mit dem flachen Rücken. Retro-Tipp: Schale in Holz-PLA oder Braun drucken, Rückwand in Creme. Die Zierrillen kannst du danach mit Goldlack nachziehen.
+Farb-Tipp: Gehäuse in Pastell (Mint, Creme, Rot), Tastenkappen in Creme. Die gravierten Zierlinien, den Schriftzug und die Symbole kannst du mit Gold- oder Acrylfarbe auslegen und die Oberfläche abwischen.
 
-> **Vor dem Druck nachmessen!** Die Maße des Tastenmoduls (`MOD_W`, `MOD_H`) und des SuperMini (`ESP_L` inkl. Überstand der USB-Buchse) schwanken je nach Händler. Das Frontfenster (41 × 24 mm) lässt Display und alle 4 Tasten frei. Die Front ist dort nur 1,6 mm dick, damit die Tasten gut herausragen.
+### Lose Tastenkappen
 
-## Front-Aufsatz: Beschriftungsrahmen und Schiebeblende
+![Bedienfeld](docs/Bedienfeld.png)
 
-![Schiebeblende offen und geschlossen](docs/Front_Blende.png)
+Die 4 Kappen stecken von innen in der Frontwand. Ein Kragen hält sie hinter der Wand. Das Display-Modul liegt direkt dahinter, sodass jede Kappe mit einem kleinen Stößel auf ihren Taster drückt. Die Kappen können also nicht herausfallen und brauchen weder Kleber noch Federn.
 
-![Beschriftungsrahmen](docs/Rahmen_Zeichnung.png)
+![Schnitt durch eine Tastenkappe](docs/Tastenkappe_Schnitt.png)
 
-Vor das Display kommt ein **Beschriftungsrahmen**. Er hat einen Ausschnitt für das Display, Löcher für die 4 Tasten, gravierte Symbole rechts neben jeder Taste (▲ ▼ OK ≡) und eine Legende unter dem Display („▲ lauter ▼ leiser / OK Sender ≡ Menü“). Oben und unten hat er Führungsschienen. Darin läuft eine **Schiebeblende**, die Display und Tasten abdeckt. Zum Öffnen schiebst du sie nach links über den Lautsprechergrill. Ihre Schlitze liegen dann genau über den Grillschlitzen, rund 96 % der Grillfläche bleiben frei.
+> **Vorher nachmessen:** Die Tiefenlage ist auf Taster mit etwa **2,5 mm Höhe** über der Platine abgestimmt (`KEY_H`). Die Befestigungslöcher des Moduls liegen 19,75 mm seitlich und 11,35 mm über bzw. unter der Modulmitte (`MOD_HOLES`). Weichen deine Werte ab, trag sie oben im Skript ein und erzeuge die Dateien neu. Display- und Tastenpositionen wurden aus einem Foto des Moduls ermittelt.
 
-**Drucken** (`RetroRadio_Front_Aufsatz.3mf`, ohne Stützen):
-- Rahmen mit der Klebefläche nach unten. Die Schienen haben 45°-Schrägen, die druckt jeder Drucker sauber.
-- **Tipp für farbige Schrift:** Druck den Rahmen in Gold oder Messing und stell einen **Farbwechsel bei 0,8 mm Höhe** ein (zuerst Schwarz oder Dunkelbraun). Die Gravuren erscheinen dann dunkel auf Gold. Ohne Farbwechsel kannst du die Gravuren mit Acrylfarbe auslegen und die Oberfläche abwischen.
-- Schiebeblende in Creme oder Elfenbein, die Griffleiste zeigt nach oben.
-
-**Montage:**
-1. Zuerst den Rahmen **ohne Kleber** anhalten, mit eingeschaltetem Display. Display-Ausschnitt und Tastenlöcher müssen über Display und Tasten sitzen. Der rechte Rahmenrand liegt etwa 2 mm vor der rechten Gehäusekante.
-2. Rahmen aufkleben (Gel-Sekundenkleber sparsam, oder dünnes doppelseitiges Klebeband).
-3. Schiebeblende von links in die Schienen schieben.
-4. Den **Endstopper** links in die untere Schiene kleben, damit die Blende nicht herausrutscht.
-
-> **Lage von Display und Tasten:** Sie wurde aus einem Foto des Moduls ermittelt (Schrägansicht herausgerechnet, die 4 Befestigungslöcher als Bezug). `docs/Rahmen_Zeichnung.png` zeigt den Rahmen über dem Modul. Halte den Rahmen vor dem Kleben trotzdem einmal an. Weichen die Positionen ab, trägst du in `retroradio_case.py` die gemessenen Werte bei `DISP_DX/DISP_DZ`, `KEY_DX` und `KEY_DZ` ein (Abstand von der Modulmitte in mm) und lässt das Skript neu laufen. Die Symbole stellst du mit `KEY_SYM` ein, die Legende mit `LEGEND`.
->
-> **Tastenhöhe:** Die Tasten liegen im Fenster der Front, vor ihnen ist nur der 1,2 mm dünne Rahmen mit 7 × 4,2 mm großen Schlitzen. Flache SMD-Taster (ca. 2,5 mm hoch) liegen damit etwa 0,3 mm unter der Rahmenoberfläche. Mit der Fingerkuppe lassen sie sich gut drücken. Liegen die Tasten bei deinem Modul tiefer, helfen kleine aufgeklebte Tastenstößel.
-
-## Halterungen
-
-![Halterungen](docs/Halterungen.png)
-
-Alle drei Platinen werden ohne Kleber gehalten:
+### Halterungen
 
 | Bauteil | Halterung | So geht's |
 |---|---|---|
-| **Display-Modul** | 4 Eckwinkel + **2 Klemmbügel** (separat gedruckt) | Modul von innen ins Fenster legen, Bügel oben und unten aufsetzen, je 1 Schraube M3 × 8. Die Bügel drücken nur auf die 4 Platinenecken. So bleibt die Stiftleiste an jeder Kante frei, auch mit aufgesteckten Dupont-Steckern. |
-| **ESP32-C3** | Schiebeführung am Boden, **2 Krallen** vorn, **Niederhalter** an der Rückwand | Platine mit den Pins nach oben von hinten einschieben, bis die Vorderkante unter die Krallen rutscht. Die Rückwand drückt beim Zuschrauben von oben auf die USB-Buchse. |
-| **MAX98357A** | **Schiebeschienen** mit Lippen links/rechts | Von hinten einschieben, **Schraubklemme (+/−) vorn** Richtung Lautsprecher, Stiftleiste hinten. Er stößt vorn an einen Anschlag. Die Lautsprecherkabel gehen so auf kurzem Weg in die Klemme. |
+| **Display-Modul** | 4 Schraubsäulen | Erst die 4 Tastenkappen von innen in die Löcher stecken, dann das Modul darauflegen und mit **4 × M2 × 6** festschrauben. Schrauben nur handfest anziehen. |
+| **Lautsprecher** | Rahmen mit Klemmrippen | Von hinten in den Rahmen hinter dem Grill drücken, mit etwas Heißkleber sichern. |
+| **ESP32-C3** | Schiebeführung am Boden, 2 Krallen vorn, Niederhalter an der Rückwand | Mit den Pins nach oben von hinten einschieben, bis die Vorderkante unter die Krallen rutscht. Die Rückwand drückt beim Zuschrauben auf die USB-Buchse. |
+| **MAX98357A** | Schiebeschienen mit Lippen | Von hinten einschieben, **Schraubklemme vorn** Richtung Lautsprecher. |
 
-Die Auflagen unter ESP (2 mm) und Verstärker (3 mm) liegen nur in der Mitte. Die Lötstummel der Stiftleisten an der Unterseite stoßen also nicht an. Stummel, die länger als 1,5 mm sind, kürzt du mit dem Seitenschneider.
-
-> **Vorher nachmessen:** Die Klemmbügel gehen von 1,6 mm Platinenstärke beim Display aus (`MOD_PCB_T`). Ist deine Platine dünner, klemmt der Bügel nicht fest. Dann eine Lage Isolierband auf die Ecken kleben oder den Wert im Skript anpassen und neu erzeugen.
+Die Auflagen unter ESP (2 mm) und Verstärker (3 mm) liegen nur in der Mitte, die Lötstummel der Stiftleisten stoßen also nicht an. Stummel, die länger als 1,5 mm (ESP) bzw. 2,5 mm (Verstärker) sind, kürzt du.
 
 ## Zusammenbau
 
 1. Alles nach Steckplan zusammenstecken und auf dem Tisch testen (Ton, Display, Tasten).
-2. Lautsprecher in den Rahmen hinter dem Grill setzen und am Rand mit etwas Heißkleber fixieren. Er ist das einzige Teil ohne eigene Klemmung.
-3. Display-Modul von innen einlegen und die beiden Klemmbügel festschrauben. Schrauben nur handfest anziehen, sonst kann die Glasscheibe des Displays brechen.
-4. Verstärker und ESP von hinten in ihre Halter schieben.
-5. Dupont-Kabel aufstecken. Wenn du magst, einen Tropfen Heißkleber über die Steckerreihen geben.
-6. Rückwand aufsetzen und mit 4 Schrauben festziehen. Die USB-C-Buchse muss mittig im Ausschnitt sitzen.
+2. Lautsprecher in den Rahmen hinter dem Grill drücken und mit etwas Heißkleber sichern.
+3. Schale mit der Front nach unten hinlegen. Die 4 Tastenkappen von innen in ihre Löcher stecken: ▲ oben, dann ▼, OK und ≡ unten.
+4. Display-Modul auf die Säulen legen, Display zum Fenster, Stiftleiste oben. Mit 4 × M2 × 6 festschrauben und prüfen, ob jede Kappe sauber klickt.
+5. Verstärker und ESP von hinten in ihre Halter schieben und die Dupont-Kabel aufstecken.
+6. Rückwand aufsetzen und mit 4 × M3 × 8 festschrauben. Die USB-C-Buchse muss mittig im Ausschnitt sitzen.
 
 ## Fehlersuche
 
@@ -231,6 +219,7 @@ Die Auflagen unter ESP (2 mm) und Verstärker (3 mm) liegen nur in der Mitte. Di
 
 | Version | Änderungen |
 |---|---|
+| 1.6 | Neues kompaktes Gehäuse (102 × 67 × 44 mm) mit losen Tastenkappen, Lochgrill und Schraubsäulen fürs Display. Firmware unverändert (1.5). |
 | 1.5 | Online-Updates aus dem Internet entfernt, Updates nur noch per WLAN aus der Arduino IDE oder per Web-Upload |
 | 1.4 | Update über WLAN direkt aus der Arduino IDE (Netzwerk-Port, Admin-Passwort) |
 | 1.3 | Signierte Online-Updates (in 1.5 wieder entfernt) |
