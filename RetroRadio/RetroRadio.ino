@@ -55,13 +55,13 @@
 #include <ArduinoOTA.h>
 #include <LittleFS.h>
 #include <vector>
+#define FW_VERSION "1.8.1"
 #include "webui.h"
 
 #include "AudioFileSourceICYStream.h"
 #include "AudioGeneratorMP3a.h"   // Helix-MP3-Decoder (schneller als libmad)
 #include "AudioOutputI2S.h"
 
-#define FW_VERSION "1.8.0"
 
 // =========================== PINBELEGUNG ===================================
 // Optimiert für Dupont-Steckkabel am ESP32-C3 SuperMini (Stiftleisten nach oben):

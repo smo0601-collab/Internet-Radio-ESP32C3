@@ -4,7 +4,7 @@
 
 Ein kleines Internetradio im Stil der 50er-Jahre mit ESP32-C3 SuperMini, 0,96"-OLED mit 4 Tasten, MAX98357A-Verstärker und 3-W-Lautsprecher. Das kompakte Gehäuse (102 × 67 × 44 mm) ist komplett 3D-druckbar. Bedient wird es am Gerät über 4 Tasten oder im Browser.
 
-**Version 1.8.0** · [Anleitung als PDF](docs/RetroRadio_Anleitung.pdf) · [Releases](../../releases)
+**Version 1.8.1** · [Anleitung als PDF](docs/RetroRadio_Anleitung.pdf) · [Releases](../../releases)
 
 ## Funktionen
 
@@ -270,6 +270,7 @@ Bleibt ein Firmware-Update 30 Sekunden lang ohne neue Daten stehen, startet das 
 
 | Version | Änderungen |
 |---|---|
+| 1.8.1 | Reiter ließen sich nicht wählen, wenn der Browser noch das alte Stylesheet gespeichert hatte. Das Stylesheet wird jetzt mit der Version geladen. |
 | 1.8.0 | Web-Oberfläche mit Reitern; An- und Auszeit (Display aus oder Standby) mit Uhrzeit per NTP statt Helligkeitsregler; Update-Text korrigiert |
 | Gehäuse v3 | Lautsprecher 17 mm, ESP mit Stiftleisten nach unten (hochkant), Verstärker unter dem Deckel, druckfreundliche Front mit Schlitzgrill, zweifarbiger Schriftzug „Smo’s RetroRadio“ und Tastensymbole |
 | 1.7.2 | Speicher: Stream-Puffer lässt 120 KB frei (vorher sank der freie Speicher beim Abspielen bis auf 1 KB, das WLAN wurde langsam), Ausgabepuffer 8 statt 10. Diagnose: Startgrund mit Code, keine falsche Warnung „Audio-Task reagiert nicht“, Senderwechsel zählt nicht mehr als Aussetzer. |

@@ -72,7 +72,8 @@ const char SAVED_HTML[] = R"HTML(<!DOCTYPE html><html lang="de"><head><meta char
 // ---------------------------------------------------------------------------
 // Bedienoberfläche (mit Login)
 // ---------------------------------------------------------------------------
-const char MAIN_HTML[] = R"HTML(<!DOCTYPE html><html lang="de"><head><meta charset="utf-8"><title>RetroRadio</title><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/s.css">
+const char MAIN_HTML[] = R"HTML(<!DOCTYPE html><html lang="de"><head><meta charset="utf-8"><title>RetroRadio</title><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/s.css?v=)HTML" FW_VERSION R"HTML(">
+<style>.tab{display:none}.tab.on{display:block}</style>
 </head><body><div class="wrap"><h1>RETRO&middot;RADIO</h1>
 
 <div class="card"><div class="dial"><div class="st" id="st">&hellip;</div><div class="ti" id="ti"></div></div>
