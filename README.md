@@ -4,7 +4,7 @@
 
 Ein kleines Internetradio im Stil der 50er-Jahre mit ESP32-C3 SuperMini, 0,96"-OLED mit 4 Tasten, MAX98357A-Verstärker und 3-W-Lautsprecher. Das kompakte Gehäuse (102 × 67 × 44 mm) ist komplett 3D-druckbar. Bedient wird es am Gerät über 4 Tasten oder im Browser.
 
-**Version 1.7.2** · [Anleitung als PDF](docs/RetroRadio_Anleitung.pdf) · [Releases](../../releases)
+**Version 1.8.0** · [Anleitung als PDF](docs/RetroRadio_Anleitung.pdf) · [Releases](../../releases)
 
 ## Funktionen
 
@@ -127,12 +127,12 @@ Hast du das WLAN per Tasten eingerichtet, erzeugt das Radio ein zufälliges Pass
 |---|---|
 | ![Web-Oberfläche](docs/Web_Oberflaeche.png) | ![Einrichtung](docs/Web_Einrichtung.png) |
 
-Das kann die Web-Oberfläche:
-- **Bedienung:** Sender wechseln, Start/Stopp, Lautstärke, aktuellen Titel sehen
-- **Senderliste bearbeiten:** hinzufügen, umbenennen, sortieren, löschen. Maximal 50 Sender, sie werden im Flash gespeichert.
-- **Einstellungen:** Display-Helligkeit, Schlaf-Timer, Standby
-- **WLAN ändern** und **Admin-Passwort ändern**
-- **Firmware-Update ohne Kabel:** in der Arduino-IDE *Sketch → Kompilierte Binärdatei exportieren*, dann die `RetroRadio.ino.bin` aus dem Sketch-Ordner (Unterordner `build`) hochladen.
+Oben stehen immer Senderanzeige, Start/Stopp und Lautstärke, darunter folgen Reiter:
+- **Sender:** Senderliste zum Antippen, WLAN-Signal und Puffer
+- **Liste:** Senderliste bearbeiten (hinzufügen, umbenennen, sortieren, löschen). Maximal 50 Sender, sie werden im Flash gespeichert.
+- **Zeiten:** **An- und Auszeit**, Schlaf-Timer, Standby. Zur Auszeit schaltet das Radio täglich entweder nur das Display ab oder geht ganz in Standby, zur Anzeit wieder an. Die Uhrzeit holt es sich per NTP aus dem Internet (Sommer-/Winterzeit automatisch). Bei abgeschaltetem Display schaltet ein Tastendruck es für 30 s ein.
+- **System:** Firmware-Update, WLAN ändern, Admin-Passwort ändern, Neustart. Für das Update die Datei `RetroRadio_<Version>_update.bin` aus den [Releases](../../releases) hochladen. Selbst kompiliert: in der Arduino-IDE *Sketch → Kompilierte Binärdatei exportieren* und die `RetroRadio.ino.bin` nehmen.
+- **Diagnose:** siehe unten
 
 > **Sicherheit:** Die Web-Oberfläche nutzt einfaches HTTP mit Passwort-Login. Sie ist für das Heimnetz gedacht, gib sie nicht per Portfreigabe ins Internet frei. Der Einrichtungs-Hotspot hat kein Passwort, ist aber nur während der Einrichtung aktiv.
 >
@@ -270,6 +270,7 @@ Bleibt ein Firmware-Update 30 Sekunden lang ohne neue Daten stehen, startet das 
 
 | Version | Änderungen |
 |---|---|
+| 1.8.0 | Web-Oberfläche mit Reitern; An- und Auszeit (Display aus oder Standby) mit Uhrzeit per NTP statt Helligkeitsregler; Update-Text korrigiert |
 | Gehäuse v3 | Lautsprecher 17 mm, ESP mit Stiftleisten nach unten (hochkant), Verstärker unter dem Deckel, druckfreundliche Front mit Schlitzgrill, zweifarbiger Schriftzug „Smo’s RetroRadio“ und Tastensymbole |
 | 1.7.2 | Speicher: Stream-Puffer lässt 120 KB frei (vorher sank der freie Speicher beim Abspielen bis auf 1 KB, das WLAN wurde langsam), Ausgabepuffer 8 statt 10. Diagnose: Startgrund mit Code, keine falsche Warnung „Audio-Task reagiert nicht“, Senderwechsel zählt nicht mehr als Aussetzer. |
 | 1.7.1 | Web-Update: Fehler im Klartext (z. B. falsches Partitionsschema, falsche Datei), Prüfung der Datei schon im Browser, Partitionen in der Diagnose. |

@@ -51,6 +51,7 @@
 #include <ESPmDNS.h>
 #include <Update.h>
 #include <esp_ota_ops.h>
+#include <time.h>
 #include <ArduinoOTA.h>
 #include <LittleFS.h>
 #include <vector>
@@ -60,7 +61,7 @@
 #include "AudioGeneratorMP3a.h"   // Helix-MP3-Decoder (schneller als libmad)
 #include "AudioOutputI2S.h"
 
-#define FW_VERSION "1.7.2"
+#define FW_VERSION "1.8.0"
 
 // =========================== PINBELEGUNG ===================================
 // Optimiert für Dupont-Steckkabel am ESP32-C3 SuperMini (Stiftleisten nach oben):
@@ -202,6 +203,14 @@ struct KeyEvent { Key key; KeyEvt ev; };
 int  curStation = 0;
 int  volume     = VOL_DEFAULT;
 int  contrast   = 200;
+// An-/Auszeit (Uhrzeit per NTP, Zeitzone Deutschland)
+#define TZ_INFO  "CET-1CEST,M3.5.0,M10.5.0/3"
+uint8_t  schedMode = 0;             // 0 = aus, 1 = nur Display, 2 = Radio in Standby
+uint16_t schedOn   = 7 * 60;        // Minuten nach Mitternacht
+uint16_t schedOff  = 22 * 60;
+int8_t   schedLast = -1;            // zuletzt erkannter Zustand: 0 = An-Zeit, 1 = Aus-Zeit
+bool     dispSleep = false;         // Display laut Zeitplan aus
+uint32_t dispWakeUntil = 0;         // per Taste kurz eingeschaltet
 bool standby    = false;
 uint32_t saveAt = 0;
 
@@ -359,6 +368,12 @@ String diagText() {
 #define add(...) addLine(t, __VA_ARGS__)
   add("RetroRadio v%s   Laufzeit %s", FW_VERSION, uptimeTxt().c_str());
   add("Letzter Start:   %s", bootReason.c_str());
+  {
+    int m;
+    bool ok = nowMinutes(m);
+    add("Uhrzeit:         %s   Zeitplan: %s", ok ? hhmm(m).c_str() : "unbekannt (kein NTP)",
+        schedMode == 0 ? "aus" : (String(schedMode == 1 ? "Display" : "Standby") + " " + hhmm(schedOff) + "-" + hhmm(schedOn)).c_str());
+  }
   add("Abstuerze:       %lu%s%s", (unsigned long)crashCount, crashCount ? "  zuletzt: " : "",
       crashCount ? prefs.getString("crashWhy", "").c_str() : "");
   add("Speicher:        frei %u KB, Minimum %u KB, groesster Block %u KB",
@@ -701,6 +716,7 @@ static void audioSend(CmdType t, int arg = 0) {
 
 static void releaseAudioForUpdate() {
   wantPlay = false;
+  u8g2.setPowerSave(0);                              // Fortschritt auch bei abgeschaltetem Display zeigen
   audioSend(CMD_RELEASE);
   uint32_t t0 = millis();
   while (bufSize != 0 && millis() - t0 < 2000) delay(10);
@@ -1013,6 +1029,7 @@ static void message(const char *l1, const char *l2 = "") {
 
 static void render() {
   if (standby) return;
+  if (dispSleep && !dispWakeUntil) return;
   u8g2.clearBuffer();
   switch (screen) {
     case SCR_RADIO:     drawRadio(); break;
@@ -1067,10 +1084,57 @@ static void enterStandby(bool on) {
     u8g2.setPowerSave(1);
   } else {
     u8g2.setPowerSave(0);
+    if (dispSleep) dispWakeUntil = millis() + 30000;      // Zeitplan: Display nur kurz an
     screen = SCR_RADIO;
     playStation(curStation);
   }
   dirty = true;
+}
+
+// ---------------- An-/Auszeit ----------------
+static bool nowMinutes(int &m) {
+  struct tm t;
+  if (!getLocalTime(&t, 0) || t.tm_year < 120) return false;   // noch keine Uhrzeit
+  m = t.tm_hour * 60 + t.tm_min;
+  return true;
+}
+
+static String hhmm(int m) {
+  char b[6];
+  snprintf(b, sizeof(b), "%02d:%02d", m / 60, m % 60);
+  return String(b);
+}
+
+static bool inOffWindow(int m) {
+  if (schedOn == schedOff) return false;
+  return schedOff < schedOn ? (m >= schedOff && m < schedOn) : (m >= schedOff || m < schedOn);
+}
+
+static void setDispSleep(bool on) {
+  dispSleep = on;
+  dispWakeUntil = 0;
+  if (!standby) u8g2.setPowerSave(on ? 1 : 0);
+  dirty = true;
+}
+
+// alle paar Sekunden: nur bei einem Wechsel An-/Aus-Zeit etwas tun,
+// damit man das Radio zwischendurch von Hand ein- und ausschalten kann
+static void checkSchedule() {
+  int m;
+  if (!nowMinutes(m)) return;
+  int8_t st = inOffWindow(m) ? 1 : 0;
+  if (schedMode == 0) { if (dispSleep) setDispSleep(false); schedLast = st; return; }
+  if (st == schedLast) return;
+  bool first = schedLast < 0;
+  schedLast = st;
+  if (schedMode == 1) {
+    dlog("[Zeit] %s: Display %s", hhmm(m).c_str(), st ? "aus" : "an");
+    setDispSleep(st == 1);
+  } else {
+    if (dispSleep) setDispSleep(false);
+    if (st == 1 && !standby) { dlog("[Zeit] %s: Auszeit -> Standby", hhmm(m).c_str()); enterStandby(true); }
+    else if (st == 0 && standby && !first) { dlog("[Zeit] %s: Anzeit -> Radio an", hhmm(m).c_str()); enterStandby(false); }
+  }
 }
 
 static void startWifiScan() {
@@ -1390,6 +1454,11 @@ static void handleStatus() {
   j += ",\"standby\":" + String(standby ? "true" : "false");
   j += ",\"vol\":"     + String(volume);
   j += ",\"bright\":"  + String(contrast);
+  {
+    int m;
+    j += ",\"sch\":" + String(schedMode) + ",\"son\":\"" + hhmm(schedOn) + "\",\"soff\":\"" + hhmm(schedOff) + "\"";
+    j += ",\"time\":\"" + (nowMinutes(m) ? hhmm(m) : String("")) + "\"";
+  }
   j += ",\"sleep\":"   + String(SLEEP_OPTS[sleepSel]);
   j += ",\"ssid\":\""  + jsonEsc(WiFi.SSID()) + "\"";
   j += ",\"rssi\":"    + String(WiFi.RSSI());
@@ -1429,6 +1498,26 @@ static void handleCmd() {
     contrast = constrain(server.arg("v").toInt(), 0, 255);
     u8g2.setContrast(contrast);
     scheduleSave();
+  } else if (c == "sched") {
+    auto parse = [](const String &v, uint16_t def) -> uint16_t {
+      int h = v.substring(0, 2).toInt(), mi = v.substring(3, 5).toInt();
+      return (v.length() >= 5 && h >= 0 && h < 24 && mi >= 0 && mi < 60) ? h * 60 + mi : def;
+    };
+    schedMode = constrain(server.arg("m").toInt(), 0, 2);
+    schedOn   = parse(server.arg("on"), schedOn);
+    schedOff  = parse(server.arg("off"), schedOff);
+    prefs.putUChar("schMode", schedMode);
+    prefs.putUShort("schOn", schedOn);
+    prefs.putUShort("schOff", schedOff);
+    if (schedMode != 1 && dispSleep) setDispSleep(false);
+    schedLast = -1;                                  // sofort neu auswerten
+    checkSchedule();
+    int m;
+    String t = schedMode == 0 ? String("Zeitplan ausgeschaltet.")
+             : String(schedMode == 1 ? "Display" : "Radio") + " aus " + hhmm(schedOff) + " bis " + hhmm(schedOn) + " Uhr. Gespeichert.";
+    if (schedMode && !nowMinutes(m)) t += " Achtung: Uhrzeit noch nicht verf\xC3\xBC" "gbar (Internet?).";
+    server.send(200, TXT, t);
+    return;
   } else if (c == "sleep") {
     int m = server.arg("m").toInt();
     sleepSel = 0;
@@ -1662,6 +1751,11 @@ static void handleKey(const KeyEvent &e) {
     if (e.ev != EV_REPEAT) enterStandby(false);
     return;
   }
+  if (dispSleep) {                                   // Zeitplan: Display aus -> erste Taste schaltet es kurz ein
+    bool wasOff = !dispWakeUntil;
+    dispWakeUntil = millis() + 30000;
+    if (wasOff) { u8g2.setPowerSave(0); dirty = true; return; }
+  }
   dirty = true;
   bool step = e.ev == EV_SHORT || e.ev == EV_REPEAT;
 
@@ -1807,6 +1901,10 @@ void setup() {
   curStation = constrain(prefs.getInt("station", 0), 0, NUM_STATIONS - 1);
   volume     = constrain(prefs.getInt("volume", VOL_DEFAULT), 0, VOL_MAX);
   contrast   = constrain(prefs.getInt("contrast", 200), 0, 255);
+  schedMode  = min<uint8_t>(prefs.getUChar("schMode", 0), 2);
+  schedOn    = min<uint16_t>(prefs.getUShort("schOn", 7 * 60), 1439);
+  schedOff   = min<uint16_t>(prefs.getUShort("schOff", 22 * 60), 1439);
+  configTzTime(TZ_INFO, "pool.ntp.org", "time.google.com", "fritz.box");
   u8g2.setContrast(contrast);
 
   // Startbild
@@ -1896,6 +1994,14 @@ void loop() {
 
   // verzögerter Senderwechsel (mehrfaches Drücken sammeln)
   if (pendingStation >= 0 && (int32_t)(now - pendingAt) >= 0) { playStation(pendingStation); dirty = true; }
+
+  // An-/Auszeit
+  static uint32_t lastSched = 0;
+  if (now - lastSched > 5000) { lastSched = now; checkSchedule(); }
+  if (dispWakeUntil && (int32_t)(now - dispWakeUntil) >= 0) {
+    dispWakeUntil = 0;
+    if (dispSleep && !standby) u8g2.setPowerSave(1);
+  }
 
   // Sleep-Timer
   if (sleepAt && (int32_t)(now - sleepAt) >= 0) { sleepAt = 0; enterStandby(true); }

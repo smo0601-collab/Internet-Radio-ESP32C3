@@ -26,6 +26,12 @@ li .n{flex:1;cursor:pointer}li.on .n{font-weight:bold;color:var(--wood)}
 .ed li input{padding:6px}.ed li button{padding:6px 9px}
 input[type=range]{padding:0;accent-color:var(--wood2)}
 pre.diag{background:#2a1d12;color:#f4ead2;padding:8px;border-radius:6px;font:11px/1.35 Menlo,Consolas,monospace;white-space:pre-wrap;word-break:break-word;max-height:360px;overflow:auto;margin:6px 0 0}
+.tabs{display:flex;gap:4px;margin:0 0 12px;flex-wrap:wrap}
+.tabs button{flex:1;min-width:0;padding:9px 4px;background:#4e2c15;color:#e9d9b4;border-radius:8px 8px 0 0;font-size:.9em;box-shadow:inset 0 -3px 0 #3b2010}
+.tabs button.on{background:var(--cream);color:var(--wood);box-shadow:inset 0 3px 0 var(--brass)}
+.tab{display:none}.tab.on{display:block}
+.times{display:flex;gap:8px}.times>div{flex:1}
+a{color:var(--wood2)}
 )CSS";
 
 // ---------------------------------------------------------------------------
@@ -74,56 +80,63 @@ const char MAIN_HTML[] = R"HTML(<!DOCTYPE html><html lang="de"><head><meta chars
 <button onclick="cmd('prev')">&#9664;&#9664;</button><button id="pp" onclick="cmd(S.play?'stop':'play')">&#9654;</button>
 <button onclick="cmd('next')">&#9654;&#9654;</button></div>
 <label>Lautst&auml;rke <span id="vv"></span></label>
-<input type="range" id="vol" min="0" max="20" oninput="vv.textContent=this.value" onchange="cmd('vol','&v='+this.value)">
-<p class="small" id="info"></p></div>
+<input type="range" id="vol" min="0" max="20" oninput="vv.textContent=this.value" onchange="cmd('vol','&v='+this.value)"></div>
 
-<div class="card"><h2>Sender</h2><ul id="list"></ul></div>
+<div class="tabs" id="tabs"><button data-t="radio">Sender</button><button data-t="edit">Liste</button><button data-t="set">Zeiten</button><button data-t="sys">System</button><button data-t="diag">Diagnose</button></div>
 
-<div class="card"><h2>Senderliste bearbeiten</h2>
+<div class="tab" id="t-radio"><div class="card"><h2>Sender</h2><ul id="list"></ul><p class="small" id="info" style="margin-top:8px"></p></div></div>
+
+<div class="tab" id="t-edit"><div class="card"><h2>Senderliste bearbeiten</h2>
 <p class="small">Nur MP3-Streams &uuml;ber <b>http://</b> (kein https, kein AAC). Tipp: radio-browser.info, Filter Codec MP3.</p>
 <ul class="ed" id="ed"></ul>
 <div class="row" style="margin-top:8px"><button class="alt" onclick="add()">+ Sender</button><button onclick="saveSt()">Speichern</button></div>
-<div class="msg" id="sm"></div></div>
+<div class="msg" id="sm"></div></div></div>
 
-<div class="card"><h2>Einstellungen</h2>
-<label>Display-Helligkeit</label><input type="range" id="br" min="0" max="255" onchange="cmd('bright','&v='+this.value)">
-<label>Schlaf-Timer</label><select id="sl" onchange="cmd('sleep','&m='+this.value)">
-<option value="0">aus</option><option>15</option><option>30</option><option>60</option><option>90</option></select>
+<div class="tab" id="t-set"><div class="card"><h2>An- und Auszeit</h2>
+<p class="small">Jeden Tag zur Auszeit aus, zur Anzeit wieder an. Die Uhrzeit holt sich das Radio aus dem Internet. <span id="clk"></span></p>
+<label>Was soll passieren?</label><select id="sm0"><option value="0">nichts (Zeitplan aus)</option><option value="1">nur das Display ausschalten</option><option value="2">Radio in Standby (Musik aus, Display aus)</option></select>
+<div class="times"><div><label>Aus um</label><input type="time" id="soff"></div><div><label>An um</label><input type="time" id="son"></div></div>
+<button style="margin-top:10px" onclick="post('/api/cmd?c=sched','m='+sm0.value+'&on='+son.value+'&off='+soff.value,'sm1')">Speichern</button>
+<div class="msg" id="sm1"></div>
+<p class="small" style="margin-top:8px">Bei &bdquo;nur Display&ldquo; schaltet ein Tastendruck das Display f&uuml;r 30 s ein. Bei &bdquo;Standby&ldquo; weckt jede Taste das Radio.</p></div>
+<div class="card"><h2>Schlaf-Timer</h2>
+<select id="sl" onchange="cmd('sleep','&m='+this.value)"><option value="0">aus</option><option value="15">15 min</option><option value="30">30 min</option><option value="60">60 min</option><option value="90">90 min</option></select>
 <div class="row" style="margin-top:12px"><button class="alt" onclick="cmd('standby','&on=1')">Standby</button>
-<button class="alt" onclick="cmd('standby','&on=0')">Einschalten</button></div></div>
+<button class="alt" onclick="cmd('standby','&on=0')">Einschalten</button></div></div></div>
 
+<div class="tab" id="t-sys"><div class="card"><h2>Firmware-Update</h2>
+<p class="small">Installiert: <b id="fv"></b>. Neue Versionen gibt es auf GitHub unter <a href="https://github.com/smo0601-collab/Internet-Radio-ESP32C3/releases" target="_blank">Releases</a>. Dort die Datei <b>RetroRadio_&hellip;_update.bin</b> herunterladen und hier hochladen (nicht die &hellip;_erstinstallation.bin). WLAN, Passwort und Senderliste bleiben erhalten. Selbst kompiliert: in der Arduino IDE <i>Sketch &rarr; Kompilierte Bin&auml;rdatei exportieren</i> und die <b>RetroRadio.ino.bin</b> nehmen.</p>
+<input type="file" id="fw" accept=".bin"><button style="margin-top:8px" onclick="upd()">Hochladen</button>
+<div class="msg" id="um"></div></div>
 <div class="card"><h2>WLAN &auml;ndern</h2>
 <label>SSID</label><input id="ws" maxlength="32"><label>Passwort</label><input id="wp" type="password" maxlength="63">
 <button style="margin-top:10px" onclick="post('/api/wifi','ssid='+enc(ws.value)+'&pass='+enc(wp.value),'wm')">Speichern &amp; neu starten</button>
 <div class="msg" id="wm"></div></div>
-
 <div class="card"><h2>Admin-Passwort &auml;ndern</h2>
 <label>Neues Passwort (mind. 6 Zeichen)</label><input id="ap1" type="password" maxlength="32">
 <label>wiederholen</label><input id="ap2" type="password" maxlength="32">
 <button style="margin-top:10px" onclick="if(ap1.value!==ap2.value){am.textContent='Stimmen nicht überein';return}post('/api/admin','pass='+enc(ap1.value),'am')">&Auml;ndern</button>
 <div class="msg" id="am"></div></div>
+<div class="card"><h2>Neustart</h2><button class="bad" onclick="if(confirm('Neu starten?'))post('/api/restart','','rm')">Radio neu starten</button><div class="msg" id="rm"></div></div></div>
 
-<div class="card"><h2>Firmware-Update</h2>
-<p class="small">Am einfachsten direkt aus der Arduino-IDE &uuml;ber WLAN (Port &bdquo;retroradio&ldquo;). Alternativ: Sketch &rarr; Kompilierte Bin&auml;rdatei exportieren und die <b>RetroRadio.ino.bin</b> hier hochladen.</p>
-<input type="file" id="fw" accept=".bin"><button style="margin-top:8px" onclick="upd()">Hochladen</button>
-<div class="msg" id="um"></div>
-<div class="row" style="margin-top:14px"><button class="bad" onclick="if(confirm('Neu starten?'))post('/api/restart','','um')">Neu starten</button></div></div>
-
-<div class="card"><h2>Diagnose</h2>
-<p class="small">Hilft bei Aussetzern, Abst&uuml;rzen und Update-Problemen. &bdquo;Puffer leer&ldquo; = Netz/Funk zu langsam, &bdquo;Ausgabe blockiert&ldquo; = Prozessor &uuml;berlastet. Das Protokoll &uuml;bersteht Abst&uuml;rze und Neustarts.</p>
+<div class="tab" id="t-diag"><div class="card"><h2>Diagnose</h2>
+<p class="small">&bdquo;Puffer leer&ldquo; = Netz/Funk zu langsam, &bdquo;Ausgabe blockiert&ldquo; = Prozessor &uuml;berlastet. Das Protokoll &uuml;bersteht Abst&uuml;rze und Neustarts.</p>
 <pre class="diag" id="dg">&hellip;</pre>
 <div class="row" style="margin-top:8px"><button class="alt" onclick="showLog()">Protokoll anzeigen</button>
 <button class="alt" onclick="location.href='/api/log?dl=1'">Herunterladen</button></div>
 <div class="row" style="margin-top:8px"><button class="alt" onclick="showLog(1)">Absturz-Protokoll</button>
 <button class="bad" onclick="if(confirm('Protokoll und Zähler löschen?'))post('/api/diag/reset','','dm')">L&ouml;schen</button></div>
 <div class="msg" id="dm"></div>
-<pre class="diag" id="lg" style="display:none"></pre></div>
+<pre class="diag" id="lg" style="display:none"></pre></div></div>
 
 <p class="small" style="color:var(--cream);text-align:center" id="ver"></p>
 </div>
 <script>
-let S={},ST=[];const $=id=>document.getElementById(id),enc=encodeURIComponent;
+let S={},ST=[],T='radio',schedInit=0;const $=id=>document.getElementById(id),enc=encodeURIComponent;
 function esc(s){return s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
+function tab(t){if(!$('t-'+t))t='radio';T=t;document.querySelectorAll('.tab').forEach(e=>e.classList.toggle('on',e.id=='t-'+t));
+ document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b.dataset.t==t));history.replaceState(null,'','#'+t);if(t=='diag')diag()}
+document.querySelectorAll('#tabs button').forEach(b=>b.onclick=()=>tab(b.dataset.t));
 function cmd(c,x){return fetch('/api/cmd?c='+c+(x||''),{method:'POST'}).then(poll)}
 function post(u,b,m){fetch(u,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:b})
  .then(r=>r.text()).then(t=>$(m).textContent=t).catch(()=>$(m).textContent='Fehler')}
@@ -132,9 +145,11 @@ function poll(){return fetch('/api/status').then(r=>r.json()).then(s=>{S=s;
  $('ti').textContent=s.standby?'':({0:'Gestoppt',1:'Verbinde ...',2:s.title||'♪',3:'Sender nicht erreichbar',4:'Puffere '+s.buf+' %'}[s.state]);
  $('pp').innerHTML=s.play?'&#9632;':'&#9654;';
  if(document.activeElement!==$('vol')){$('vol').value=s.vol;$('vv').textContent=s.vol}
- if(document.activeElement!==$('br'))$('br').value=s.bright;
  if(document.activeElement!==$('sl'))$('sl').value=s.sleep;
+ if(!schedInit){schedInit=1;$('sm0').value=s.sch;$('son').value=s.son;$('soff').value=s.soff}
+ $('clk').textContent=s.time?'Jetzt: '+s.time+' Uhr.':'Uhrzeit noch nicht verfügbar.';
  $('info').textContent='WLAN '+s.ssid+' · '+s.rssi+' dBm · '+s.ip+' · Puffer '+s.bufkb+' KB ('+s.buf+' %)';
+ $('fv').textContent='v'+s.ver;
  $('ver').textContent='RetroRadio v'+s.ver+' · freier Speicher '+Math.round(s.heap/1024)+' KB';
  document.querySelectorAll('#list li').forEach((li,i)=>li.className=i==s.idx?'on':'')})}
 function loadSt(){fetch('/api/stations').then(r=>r.text()).then(t=>{ST=t.split('\n').filter(l=>l.includes('\t')).map(l=>l.split('\t'));
@@ -152,9 +167,9 @@ function upd(){let f=$('fw').files[0],m=$('um');if(!f){m.textContent='Bitte Date
  f.slice(0,1).arrayBuffer().then(b=>{if(new Uint8Array(b)[0]!=0xE9){m.textContent='Das ist keine ESP32-Firmware. Bitte RetroRadio_…_update.bin wählen.';return}
  let fd=new FormData();fd.append('fw',f,f.name);let x=new XMLHttpRequest();x.open('POST','/update');
  x.upload.onprogress=e=>m.textContent=e.loaded<e.total?'Hochladen ... '+Math.round(e.loaded*100/e.total)+' %':'Wird geschrieben und geprüft ...';
- x.onload=()=>{m.textContent=x.status==401?'Nicht angemeldet: Seite neu laden, anmelden und erneut versuchen.':x.responseText;if(x.status!=200)setTimeout(diag,8000)};
+ x.onload=()=>{m.textContent=x.status==401?'Nicht angemeldet: Seite neu laden, anmelden und erneut versuchen.':x.responseText;if(x.status==200)setTimeout(()=>location.reload(),12000)};
  x.onerror=()=>m.textContent='Verbindung abgebrochen. Nach dem Neustart unter Diagnose → Protokoll anzeigen nachsehen.';x.send(fd)})}
 function diag(){fetch('/api/diag').then(r=>r.text()).then(t=>$('dg').textContent=t).catch(()=>{})}
 function showLog(c){fetch('/api/log'+(c?'?crash=1':'')).then(r=>r.text()).then(t=>{let l=$('lg');l.style.display='block';l.textContent=t;l.scrollTop=l.scrollHeight})}
-loadSt();setInterval(poll,2500);diag();setInterval(diag,5000);
+tab(location.hash.slice(1)||'radio');loadSt();setInterval(poll,2500);setInterval(()=>{if(T=='diag')diag()},5000);
 </script></body></html>)HTML";
