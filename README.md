@@ -4,7 +4,7 @@
 
 Ein kleines Internetradio im Stil der 50er-Jahre mit ESP32-C3 SuperMini, 0,96"-OLED mit 4 Tasten, MAX98357A-Verstärker und 3-W-Lautsprecher. Das kompakte Gehäuse (102 × 67 × 44 mm) ist komplett 3D-druckbar. Bedient wird es am Gerät über 4 Tasten oder im Browser.
 
-**Version 1.7.0** · [Anleitung als PDF](docs/RetroRadio_Anleitung.pdf) · [Releases](../../releases)
+**Version 1.7.1** · [Anleitung als PDF](docs/RetroRadio_Anleitung.pdf) · [Releases](../../releases)
 
 ## Funktionen
 
@@ -252,6 +252,7 @@ Bleibt ein Firmware-Update 30 Sekunden lang ohne neue Daten stehen, startet das 
 
 - **Hotspot „RetroRadio-Setup“ erscheint nicht:** Menü → WLAN per Handy wählen. Manche Handys verbinden sich erst, wenn man „ohne Internet verbunden bleiben“ bestätigt.
 - **retroradio.local geht nicht:** die IP-Adresse aus Menü → Info verwenden.
+- **Update über die Web-Oberfläche geht nicht:** Die Meldung unter dem Knopf nennt den Grund. „Kein Update-Bereich“ heißt: Beim letzten Hochladen per USB war ein falsches Partition Scheme eingestellt (z. B. „Huge APP“). Einmal per USB mit „Minimal SPIFFS (… with OTA)“ hochladen. Unter Diagnose steht in der Zeile „Partitionen“, ob Updates möglich sind.
 - **WLAN-Update bricht ab:** „No response from device“ → Windows-Firewall für die Arduino IDE in privaten Netzwerken freigeben. „Partition zu klein?“ → Partitionsschema muss „Minimal SPIFFS (… with OTA …)“ sein.
 - **Senderliste wird nicht gespeichert / „LittleFS nicht verfügbar“ im Serial-Monitor:** falsches Partitionsschema. Mit „Minimal SPIFFS (… with OTA …)“ neu flashen.
 
@@ -265,6 +266,7 @@ Bleibt ein Firmware-Update 30 Sekunden lang ohne neue Daten stehen, startet das 
 
 | Version | Änderungen |
 |---|---|
+| 1.7.1 | Web-Update: Fehler im Klartext (z. B. falsches Partitionsschema, falsche Datei), Prüfung der Datei schon im Browser, Partitionen in der Diagnose. |
 | 1.7.0 | Diagnose: Fehlerprotokoll (übersteht Abstürze), Messwerte für Aussetzer, CPU-Last, WLAN und Speicher in der Web-Oberfläche und am Radio, Update-Wächter. Gegen Hacken: Ausgabepuffer zum Verstärker verdoppelt, USB-Ausgabe blockiert die Wiedergabe nicht mehr, Stream-Puffer 64 KB. |
 | 1.6.2 | Web-/WLAN-Update hing (Speicher): Stream-Puffer wird vor Updates freigegeben, max. 96 KB mit 80 KB Reserve. Nach fehlgeschlagenem Update automatischer Neustart. |
 | 1.6.1 | Fehlerbehebung: Sender blieben nach dem Start auf „Gestoppt“ (Vorpuffern brach den angeforderten Sender ab). |

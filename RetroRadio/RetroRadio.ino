@@ -50,6 +50,7 @@
 #include <DNSServer.h>
 #include <ESPmDNS.h>
 #include <Update.h>
+#include <esp_ota_ops.h>
 #include <ArduinoOTA.h>
 #include <LittleFS.h>
 #include <vector>
@@ -59,7 +60,7 @@
 #include "AudioGeneratorMP3a.h"   // Helix-MP3-Decoder (schneller als libmad)
 #include "AudioOutputI2S.h"
 
-#define FW_VERSION "1.7.0"
+#define FW_VERSION "1.7.1"
 
 // =========================== PINBELEGUNG ===================================
 // Optimiert für Dupont-Steckkabel am ESP32-C3 SuperMini (Stiftleisten nach oben):
@@ -370,6 +371,14 @@ String diagText() {
   add("Fehler:          Sender nicht erreichbar %lu, Stream abgerissen %lu, MP3-Fehler %lu",
       (unsigned long)dg.httpErr, (unsigned long)dg.streamDrops, (unsigned long)dg.decErr);
   add("Audio-Last:      %u %%  (ueber 85 %% wird es knapp)", dg.load);
+  {
+    const esp_partition_t *run = esp_ota_get_running_partition(), *nxt = esp_ota_get_next_update_partition(nullptr);
+    if (nxt)
+      add("Partitionen:     laeuft aus %s, Update-Ziel %s (%u KB) - ok", run ? run->label : "?", nxt->label,
+          (unsigned)(nxt->size / 1024));
+    else
+      add("Partitionen:     KEIN Update-Bereich! Per USB mit Partition Scheme 'Minimal SPIFFS (... with OTA)' flashen");
+  }
   add("Stack frei:      Audio %u B, Hauptschleife %u B",
       audioTaskH ? (unsigned)uxTaskGetStackHighWaterMark(audioTaskH) : 0u,
       (unsigned)uxTaskGetStackHighWaterMark(nullptr));
@@ -1523,14 +1532,42 @@ static void handleUpdateUpload() {
   }
 }
 
+static String updateErrText() {
+  switch (Update.getError()) {
+    case UPDATE_ERROR_OK:
+      return Update.isFinished() ? String("") : String("Datei unvollst\xC3\xA4ndig \xC3\xBC" "bertragen.");
+    case UPDATE_ERROR_NO_PARTITION:
+      return "Kein Update-Bereich im Flash. Einmal per USB hochladen mit Partition Scheme "
+             "\xE2\x80\x9EMinimal SPIFFS (\xE2\x80\xA6 with OTA)\xE2\x80\x9C, nicht \xE2\x80\x9EHuge APP\xE2\x80\x9C.";
+    case UPDATE_ERROR_SPACE:
+    case UPDATE_ERROR_SIZE:
+      return "Datei zu gro\xC3\x9F. Bitte die \xE2\x80\xA6_update.bin nehmen, nicht \xE2\x80\xA6_erstinstallation.bin.";
+    case UPDATE_ERROR_MAGIC_BYTE:
+      return "Keine ESP32-Firmware (falsche Datei?). Bitte RetroRadio_\xE2\x80\xA6_update.bin w\xC3\xA4hlen.";
+    case UPDATE_ERROR_ACTIVATE:
+      return "Firmware ung\xC3\xBCltig oder f\xC3\xBCr einen anderen Chip (ESP32-C3 n\xC3\xB6tig).";
+    case UPDATE_ERROR_STREAM:
+    case UPDATE_ERROR_ABORT:
+      return "\xC3\x9C" "bertragung abgebrochen (WLAN?).";
+    case UPDATE_ERROR_WRITE:
+    case UPDATE_ERROR_ERASE:
+    case UPDATE_ERROR_READ:
+      return "Fehler beim Schreiben in den Flash-Speicher.";
+    default:
+      return String("Fehler: ") + Update.errorString();
+  }
+}
+
 static void handleUpdateDone() {
   if (!otaAuthOk) {
     server.requestAuthentication(BASIC_AUTH, "RetroRadio", "Login erforderlich");
     return;
   }
   bool ok = !Update.hasError() && Update.isFinished();
-  server.send(ok ? 200 : 500, TXT, ok ? "Update erfolgreich. Das Radio startet neu."
-                                      : "Update fehlgeschlagen. Richtige .bin-Datei?");
+  String why = ok ? String("") : updateErrText();
+  if (!ok) dlog("[OTA] fehlgeschlagen: %s (Code %u)", Update.errorString(), (unsigned)Update.getError());
+  server.send(ok ? 200 : 500, TXT, ok ? String("Update erfolgreich. Das Radio startet neu.")
+                                      : "Update fehlgeschlagen: " + why + " Das Radio startet neu.");
   otaRunning = false;
   if (ok) { message("Update fertig", "Neustart ..."); restartAt = millis() + 1500; }
   else    { message("Update-Fehler", "Neustart ..."); restartAt = millis() + 3000; }
@@ -1756,6 +1793,8 @@ void setup() {
   stMutex = xSemaphoreCreateMutex();
   if (!LittleFS.begin(true)) dlog("[FS] LittleFS nicht verf\xC3\xBCgbar (Partitionsschema?)");
   diagAfterFs();
+  if (!esp_ota_get_next_update_partition(nullptr))
+    dlog("[Diag] WARNUNG: kein Update-Bereich - Web-Update unmoeglich. Partition Scheme 'Minimal SPIFFS (... with OTA)' waehlen");
   loadStations();
   initAdminPass();
   curStation = constrain(prefs.getInt("station", 0), 0, NUM_STATIONS - 1);

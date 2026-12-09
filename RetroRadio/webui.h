@@ -147,10 +147,13 @@ function mv(i,d){let j=i+d;if(j<0||j>=ST.length)return;[ST[i],ST[j]]=[ST[j],ST[i
 function add(){ST.push(['Neuer Sender','http://']);drawEd()}
 function saveSt(){let b=ST.map(s=>s[0].replace(/[\t\n]/g,' ').trim()+'\t'+s[1].trim()).join('\n');
  fetch('/api/stations',{method:'POST',headers:{'Content-Type':'text/plain'},body:b}).then(r=>r.text().then(t=>{$('sm').textContent=t;if(r.ok)loadSt()}))}
-function upd(){let f=$('fw').files[0];if(!f){$('um').textContent='Bitte Datei wählen';return}
+function upd(){let f=$('fw').files[0],m=$('um');if(!f){m.textContent='Bitte Datei wählen';return}
+ if(f.size>1900000){m.textContent='Die Datei ist zu groß ('+Math.round(f.size/1024)+' KB). Für die Web-Oberfläche die RetroRadio_…_update.bin nehmen, nicht die …_erstinstallation.bin.';return}
+ f.slice(0,1).arrayBuffer().then(b=>{if(new Uint8Array(b)[0]!=0xE9){m.textContent='Das ist keine ESP32-Firmware. Bitte RetroRadio_…_update.bin wählen.';return}
  let fd=new FormData();fd.append('fw',f,f.name);let x=new XMLHttpRequest();x.open('POST','/update');
- x.upload.onprogress=e=>$('um').textContent='Hochladen ... '+Math.round(e.loaded*100/e.total)+' %';
- x.onload=()=>$('um').textContent=x.responseText;x.onerror=()=>$('um').textContent='Fehler beim Hochladen';x.send(fd)}
+ x.upload.onprogress=e=>m.textContent=e.loaded<e.total?'Hochladen ... '+Math.round(e.loaded*100/e.total)+' %':'Wird geschrieben und geprüft ...';
+ x.onload=()=>{m.textContent=x.status==401?'Nicht angemeldet: Seite neu laden, anmelden und erneut versuchen.':x.responseText;if(x.status!=200)setTimeout(diag,8000)};
+ x.onerror=()=>m.textContent='Verbindung abgebrochen. Nach dem Neustart unter Diagnose → Protokoll anzeigen nachsehen.';x.send(fd)})}
 function diag(){fetch('/api/diag').then(r=>r.text()).then(t=>$('dg').textContent=t).catch(()=>{})}
 function showLog(c){fetch('/api/log'+(c?'?crash=1':'')).then(r=>r.text()).then(t=>{let l=$('lg');l.style.display='block';l.textContent=t;l.scrollTop=l.scrollHeight})}
 loadSt();setInterval(poll,2500);diag();setInterval(diag,5000);
