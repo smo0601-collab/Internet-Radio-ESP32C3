@@ -4,12 +4,12 @@
 
 Ein kleines Internetradio im Stil der 50er-Jahre mit ESP32-C3 SuperMini, 0,96"-OLED mit 4 Tasten, MAX98357A-Verstärker und 3-W-Lautsprecher. Das kompakte Gehäuse (102 × 67 × 44 mm) ist komplett 3D-druckbar. Bedient wird es am Gerät über 4 Tasten oder im Browser.
 
-**Version 1.6.1** · [Anleitung als PDF](docs/RetroRadio_Anleitung.pdf) · [Releases](../../releases)
+**Version 1.6.2** · [Anleitung als PDF](docs/RetroRadio_Anleitung.pdf) · [Releases](../../releases)
 
 ## Funktionen
 
 - MP3-Webradio (http-Streams), Senderliste mit bis zu 50 Sendern, Titelanzeige als Lauftext
-- **Großer Stream-Puffer** (bis 128 KB ≈ 8 s): puffert vor dem Start vor und überbrückt WLAN-Aussetzer von mehreren Sekunden
+- **Großer Stream-Puffer** (bis 96 KB ≈ 6 s): puffert vor dem Start vor und überbrückt WLAN-Aussetzer von mehreren Sekunden
 - Bedienung über die 4 Tasten des Display-Moduls (^ v # \*)
 - **Einrichtung per Handy:** Hotspot „RetroRadio-Setup“ mit Einrichtungsseite, alternativ WLAN-Eingabe per Tasten
 - **Web-Oberfläche** mit Admin-Passwort: Sender bearbeiten, Lautstärke, Helligkeit, Schlaf-Timer, WLAN und Passwort ändern
@@ -95,7 +95,7 @@ Die bekannte Bibliothek *ESP32-audioI2S* funktioniert nicht auf dem ESP32-C3, we
 
 ### Stream-Puffer
 
-Das Radio legt beim Start einen Puffer an, der so groß ist, wie der freie Speicher sicher zulässt. Höchstens sind es 128 KB, das sind bei 128 kbit/s etwa 8 Sekunden Musik. Für WLAN und Web-Oberfläche bleiben dabei mindestens 60 KB frei.
+Das Radio legt beim Start einen Puffer an, der so groß ist, wie der freie Speicher sicher zulässt. Höchstens sind es 96 KB, das sind bei 128 kbit/s etwa 6 Sekunden Musik. Für WLAN und Web-Oberfläche bleiben dabei mindestens 80 KB frei. Vor einem Firmware-Update wird der Puffer freigegeben, damit der Upload genug Speicher hat.
 - **Beim Senderwechsel:** Das Radio puffert vor, bis der Puffer zu 50 % gefüllt ist. Das dauert meist 2–4 Sekunden, das Display zeigt dabei „Puffere … %“.
 - **Während der Wiedergabe:** Der Puffer füllt sich weiter. Kurze WLAN-Aussetzer überbrückt er, ohne dass die Musik stoppt.
 - **Wenn er doch leerläuft:** Das Radio schaltet stumm (kein Brummen), puffert wieder auf 50 % und spielt weiter.
@@ -240,6 +240,7 @@ Die Auflagen unter ESP (2 mm) und Verstärker (3 mm) liegen nur in der Mitte, di
 
 | Version | Änderungen |
 |---|---|
+| 1.6.2 | Web-/WLAN-Update hing (Speicher): Stream-Puffer wird vor Updates freigegeben, max. 96 KB mit 80 KB Reserve. Nach fehlgeschlagenem Update automatischer Neustart. |
 | 1.6.1 | Fehlerbehebung: Sender blieben nach dem Start auf „Gestoppt“ (Vorpuffern brach den angeforderten Sender ab). |
 | 1.6 | Neues kompaktes Gehäuse (102 × 67 × 44 mm) mit losen Tastenkappen, Lochgrill und Schraubsäulen fürs Display. Firmware: eigener Ringpuffer bis 128 KB mit Vorpuffern und stummem Nachpuffern bei Aussetzern, Füllstand in Display und Web-Oberfläche. |
 | 1.5 | Online-Updates aus dem Internet entfernt, Updates nur noch per WLAN aus der Arduino IDE oder per Web-Upload |

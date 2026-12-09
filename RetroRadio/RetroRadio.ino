@@ -59,7 +59,7 @@
 #include "AudioGeneratorMP3a.h"   // Helix-MP3-Decoder (schneller als libmad)
 #include "AudioOutputI2S.h"
 
-#define FW_VERSION "1.6.1"
+#define FW_VERSION "1.6.2"
 
 // =========================== PINBELEGUNG ===================================
 // Optimiert für Dupont-Steckkabel am ESP32-C3 SuperMini (Stiftleisten nach oben):
@@ -141,9 +141,9 @@ SemaphoreHandle_t stMutex;               // schützt "stations" gegen den Audio-
 // Stream-Puffer: so groß wie möglich (max. STREAM_BUF_MAX), es bleiben aber
 // mindestens HEAP_RESERVE Bytes für WLAN und Web-Oberfläche frei.
 // Bei 128 kbit/s sind 16 KB etwa 1 Sekunde Musik.
-#define STREAM_BUF_MAX   (128 * 1024)
+#define STREAM_BUF_MAX   (96 * 1024)
 #define STREAM_BUF_MIN   (24 * 1024)
-#define HEAP_RESERVE     (60 * 1024)
+#define HEAP_RESERVE     (80 * 1024)   // WLAN braucht bei schnellen Uploads viel Empfangspuffer
 #define PREFILL_PCT      50        // vor dem Start / nach Aussetzern bis hier füllen
 #define PREFILL_MAX_MS   8000      // höchstens so lange auf den Füllstand warten
 #define RETRY_MS         4000
@@ -177,7 +177,7 @@ volatile uint32_t bufSize = 0;      // tatsächliche Puffergröße in Bytes
 volatile bool     audioReqPending = false;   // Senderwechsel/Stopp wartet
 volatile PlayState playState = PS_STOPPED;
 
-enum CmdType : uint8_t { CMD_PLAY, CMD_STOP, CMD_VOL };
+enum CmdType : uint8_t { CMD_PLAY, CMD_STOP, CMD_VOL, CMD_RELEASE };   // RELEASE: Puffer freigeben (vor Updates)
 struct AudioCmd { CmdType type; int16_t arg; };
 QueueHandle_t audioQ;
 
@@ -326,6 +326,7 @@ static void closeStream() {
 
 static bool openStream(int idx) {
   closeStream();
+  if (!aBufMem) { playState = PS_STOPPED; return false; }   // Puffer für Update freigegeben
   setTitle("");
   playState = PS_CONNECTING;
   if (WiFi.status() != WL_CONNECTED) { playState = PS_ERROR; return false; }
@@ -387,18 +388,27 @@ static void audioTask(void *) {
     // Alle anstehenden Befehle abholen – nur der letzte Senderwunsch zählt
     AudioCmd c;
     int  playReq = -2;                         // -2 = nichts, -1 = stopp
+    bool release = false;
     TickType_t wait = aMp3->isRunning() ? 0 : pdMS_TO_TICKS(50);
     while (xQueueReceive(audioQ, &c, wait) == pdTRUE) {
       wait = 0;
       if (c.type == CMD_VOL)  aOut->SetGain(volToGain(c.arg));
       if (c.type == CMD_PLAY) playReq = c.arg;
       if (c.type == CMD_STOP) playReq = -1;
+      if (c.type == CMD_RELEASE) release = true;
     }
     // Erst NACH dem Abholen zurücksetzen: sonst bricht das Vorpuffern den
     // gerade angeforderten Sender sofort wieder ab (Fehler in 1.6).
     // Liegt inzwischen schon ein neuer Wunsch in der Warteschlange, bleibt das Flag stehen.
     audioReqPending = uxQueueMessagesWaiting(audioQ) > 0;
-    if (playReq == -1) {
+    if (release) {                             // Firmware-Update: Speicher für WLAN freimachen
+      wantStation = -1;
+      closeStream();
+      playState = PS_STOPPED;
+      if (aBufMem) { free(aBufMem); aBufMem = nullptr; }
+      bufSize = 0; bufPct = 0;
+      Serial.printf("[Audio] Puffer freigegeben, freier Heap: %u\n", ESP.getFreeHeap());
+    } else if (playReq == -1) {
       wantStation = -1;
       closeStream();
       playState = PS_STOPPED;
@@ -422,10 +432,22 @@ static void audioTask(void *) {
   }
 }
 
+// Vor einem Firmware-Update: Stream stoppen und den Puffer freigeben, damit
+// WLAN und Flash-Schreiben genug Speicher haben. Wartet höchstens 2 s.
+static void releaseAudioForUpdate();
+
 static void audioSend(CmdType t, int arg = 0) {
   AudioCmd c{ t, (int16_t)arg };
   if (t != CMD_VOL) audioReqPending = true;
   xQueueSend(audioQ, &c, 0);
+}
+
+static void releaseAudioForUpdate() {
+  wantPlay = false;
+  audioSend(CMD_RELEASE);
+  uint32_t t0 = millis();
+  while (bufSize != 0 && millis() - t0 < 2000) delay(10);
+  Serial.printf("[OTA] freier Heap vor dem Update: %u (größter Block %u)\n", ESP.getFreeHeap(), ESP.getMaxAllocHeap());
 }
 
 // ===========================================================================
@@ -922,8 +944,7 @@ static void startArduinoOta() {
   ArduinoOTA.setMdnsEnabled(false);              // mDNS übernimmt startMdns()
   ArduinoOTA.onStart([]() {
     otaRunning = true;
-    audioSend(CMD_STOP);
-    wantPlay = false;
+    releaseAudioForUpdate();
     if (standby) { standby = false; u8g2.setPowerSave(0); }
     Serial.println("[OTA] Update aus der Arduino-IDE startet");
     otaProgressScreen("WLAN-Update", 0);
@@ -947,6 +968,7 @@ static void startArduinoOta() {
     delay(2500);
     otaRunning = false;
     dirty = true;
+    if (bufSize == 0) ESP.restart();                 // Puffer war schon freigegeben
   });
   ArduinoOTA.begin();
   arduinoOtaOn = true;
@@ -1202,9 +1224,8 @@ static void handleUpdateUpload() {
     otaAuthOk = !portalActive && server.authenticate(ADMIN_USER, adminPass.c_str());
     if (!otaAuthOk) return;
     otaRunning = true;
-    audioSend(CMD_STOP);
-    wantPlay = false;
     message("Firmware-Update", "bitte warten ...");
+    releaseAudioForUpdate();
     Serial.printf("[OTA] Start: %s\n", up.filename.c_str());
     if (!Update.begin(UPDATE_SIZE_UNKNOWN)) Update.printError(Serial);
   } else if (up.status == UPLOAD_FILE_WRITE) {
@@ -1217,6 +1238,10 @@ static void handleUpdateUpload() {
   } else if (up.status == UPLOAD_FILE_ABORTED) {
     if (otaAuthOk) Update.abort();
     otaRunning = false;
+    if (otaAuthOk) {                                 // Puffer ist freigegeben -> neu starten
+      message("Upload abgebrochen", "Neustart ...");
+      restartAt = millis() + 2000;
+    }
   }
 }
 
@@ -1230,7 +1255,7 @@ static void handleUpdateDone() {
                                       : "Update fehlgeschlagen. Richtige .bin-Datei?");
   otaRunning = false;
   if (ok) { message("Update fertig", "Neustart ..."); restartAt = millis() + 1500; }
-  else    { dirty = true; }
+  else    { message("Update-Fehler", "Neustart ..."); restartAt = millis() + 3000; }
 }
 
 static void handleNotFound() {
