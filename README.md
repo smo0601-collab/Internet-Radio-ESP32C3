@@ -4,7 +4,7 @@
 
 Ein kleines Internetradio im Stil der 50er-Jahre mit ESP32-C3 SuperMini, 0,96"-OLED mit 4 Tasten, MAX98357A-Verstärker und 3-W-Lautsprecher. Das kompakte Gehäuse (102 × 67 × 44 mm) ist komplett 3D-druckbar. Bedient wird es am Gerät über 4 Tasten oder im Browser.
 
-**Version 1.7.1** · [Anleitung als PDF](docs/RetroRadio_Anleitung.pdf) · [Releases](../../releases)
+**Version 1.7.2** · [Anleitung als PDF](docs/RetroRadio_Anleitung.pdf) · [Releases](../../releases)
 
 ## Funktionen
 
@@ -95,12 +95,12 @@ Die bekannte Bibliothek *ESP32-audioI2S* funktioniert nicht auf dem ESP32-C3, we
 
 ### Stream-Puffer
 
-Das Radio legt beim Start einen Puffer an, der so groß ist, wie der freie Speicher sicher zulässt. Höchstens sind es 64 KB, das sind bei 128 kbit/s etwa 4 Sekunden Musik. Für WLAN und Web-Oberfläche bleiben dabei mindestens 80 KB frei. Vor einem Firmware-Update wird der Puffer freigegeben, damit der Upload genug Speicher hat.
+Das Radio legt beim Start einen Puffer an, der so groß ist, wie der freie Speicher sicher zulässt. Höchstens sind es 64 KB, meist ergeben sich rund 40 KB (bei 128 kbit/s etwa 2,5 Sekunden Musik). Beim Anlegen bleiben 120 KB frei, denn MP3-Decoder, Ausgabepuffer und Stream brauchen danach noch rund 75 KB, und das WLAN braucht den Rest zum Empfangen. Vor einem Firmware-Update wird der Puffer freigegeben, damit der Upload genug Speicher hat.
 - **Beim Senderwechsel:** Das Radio puffert vor, bis der Puffer zu 50 % gefüllt ist. Das dauert meist 2–4 Sekunden, das Display zeigt dabei „Puffere … %“.
 - **Während der Wiedergabe:** Der Puffer füllt sich weiter. Kurze WLAN-Aussetzer überbrückt er, ohne dass die Musik stoppt.
 - **Wenn er doch leerläuft:** Das Radio schaltet stumm (kein Brummen), puffert wieder auf 50 % und spielt weiter.
 
-Zum Verstärker hin gibt es einen zweiten, kleinen Puffer (10 × 576 Abtastwerte ≈ 130 ms, `I2S_DMA_BUFS`). Er überbrückt Momente, in denen das WLAN kurz den Prozessor belegt.
+Zum Verstärker hin gibt es einen zweiten, kleinen Puffer (8 × 576 Abtastwerte ≈ 105 ms, `I2S_DMA_BUFS`). Er überbrückt Momente, in denen das WLAN kurz den Prozessor belegt.
 
 Größe und Füllstand stehen unter **Menü → Info** („Puf 64K 80%“) und in der Web-Oberfläche. Die Grenzwerte `STREAM_BUF_MAX`, `HEAP_RESERVE` und `PREFILL_PCT` stehen oben im Sketch.
 
@@ -245,7 +245,8 @@ Was die Werte bedeuten:
 | **Empfang** | ankommende Datenrate in kbit/s | sollte etwa der Bitrate des Senders entsprechen |
 | **Letzter Start: SPANNUNGSEINBRUCH** | Die Versorgung bricht ein, meist bei lauter Musik | stärkeres Netzteil (≥ 1 A), kurzes USB-Kabel, Lautstärke testen |
 | **Letzter Start: ABSTURZ** | Programmfehler oder Watchdog | Absturz-Protokoll herunterladen und mitschicken |
-| **Speicher Minimum** | wenigster freier Speicher seit dem Start | unter 20 KB wird es kritisch |
+| **Speicher** | freier Speicher jetzt und Minimum seit dem Start | während der Wiedergabe sollten über 30 KB frei sein; unter 20 KB bremst das WLAN, Aussetzer folgen |
+| **MP3-Fehler** | einige direkt nach jedem Senderstart sind normal (Einstieg mitten im Datenstrom) | nur bedenklich, wenn sie während der Wiedergabe ständig steigen |
 
 Bleibt ein Firmware-Update 30 Sekunden lang ohne neue Daten stehen, startet das Radio neu. Im Protokoll steht dann, bei wie viel KB der Upload stehen blieb und wie viel Speicher frei war.
 
@@ -267,6 +268,7 @@ Bleibt ein Firmware-Update 30 Sekunden lang ohne neue Daten stehen, startet das 
 
 | Version | Änderungen |
 |---|---|
+| 1.7.2 | Speicher: Stream-Puffer lässt 120 KB frei (vorher sank der freie Speicher beim Abspielen bis auf 1 KB, das WLAN wurde langsam), Ausgabepuffer 8 statt 10. Diagnose: Startgrund mit Code, keine falsche Warnung „Audio-Task reagiert nicht“, Senderwechsel zählt nicht mehr als Aussetzer. |
 | 1.7.1 | Web-Update: Fehler im Klartext (z. B. falsches Partitionsschema, falsche Datei), Prüfung der Datei schon im Browser, Partitionen in der Diagnose. |
 | 1.7.0 | Diagnose: Fehlerprotokoll (übersteht Abstürze), Messwerte für Aussetzer, CPU-Last, WLAN und Speicher in der Web-Oberfläche und am Radio, Update-Wächter. Gegen Hacken: Ausgabepuffer zum Verstärker verdoppelt, USB-Ausgabe blockiert die Wiedergabe nicht mehr, Stream-Puffer 64 KB. |
 | 1.6.2 | Web-/WLAN-Update hing (Speicher): Stream-Puffer wird vor Updates freigegeben, max. 96 KB mit 80 KB Reserve. Nach fehlgeschlagenem Update automatischer Neustart. |

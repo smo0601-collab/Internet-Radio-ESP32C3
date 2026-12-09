@@ -60,7 +60,7 @@
 #include "AudioGeneratorMP3a.h"   // Helix-MP3-Decoder (schneller als libmad)
 #include "AudioOutputI2S.h"
 
-#define FW_VERSION "1.7.1"
+#define FW_VERSION "1.7.2"
 
 // =========================== PINBELEGUNG ===================================
 // Optimiert für Dupont-Steckkabel am ESP32-C3 SuperMini (Stiftleisten nach oben):
@@ -144,11 +144,11 @@ SemaphoreHandle_t stMutex;               // schützt "stations" gegen den Audio-
 // Bei 128 kbit/s sind 16 KB etwa 1 Sekunde Musik.
 #define STREAM_BUF_MAX   (64 * 1024)
 #define STREAM_BUF_MIN   (24 * 1024)
-#define HEAP_RESERVE     (80 * 1024)   // WLAN braucht bei schnellen Uploads viel Empfangspuffer
+#define HEAP_RESERVE     (120 * 1024)  // danach brauchen MP3-Decoder, Ausgabepuffer und Stream ~75 KB, WLAN den Rest
 #define PREFILL_PCT      50        // vor dem Start / nach Aussetzern bis hier füllen
-// Ausgabepuffer zum Verstärker (DMA): 10 x 576 Abtastwerte ≈ 130 ms bei 44,1 kHz.
-// Die Bibliothek nimmt sonst nur 5 Puffer (≈ 65 ms) – zu knapp, wenn das WLAN kurz die CPU belegt.
-#define I2S_DMA_BUFS     10
+// Ausgabepuffer zum Verstärker (DMA): 8 x 576 Abtastwerte ≈ 105 ms bei 44,1 kHz (18 KB).
+// Die Bibliothek nimmt sonst nur 5 Puffer (≈ 65 ms).
+#define I2S_DMA_BUFS     8
 #define I2S_DMA_BYTES    2304
 #define AUDIO_GAP_MS     100       // länger keine Daten an den Verstärker = hörbarer Aussetzer
 #define PREFILL_MAX_MS   8000      // höchstens so lange auf den Füllstand warten
@@ -297,6 +297,10 @@ const char *resetReasonTxt(int r) {
     case ESP_RST_WDT:       return "ABSTURZ (Watchdog)";
     case ESP_RST_BROWNOUT:  return "SPANNUNGSEINBRUCH (Netzteil/Kabel zu schwach?)";
     case ESP_RST_DEEPSLEEP: return "Tiefschlaf";
+    case 11:                return "Neustart ueber USB (Hochladen/Monitor)";
+    case 12:                return "Neustart ueber JTAG";
+    case 14:                return "SPANNUNGSSPITZE/-EINBRUCH (Netzteil?)";
+    case 15:                return "ABSTURZ (CPU blockiert)";
     default:                return "unbekannt";
   }
 }
@@ -310,6 +314,7 @@ void diagInit() {
   lastBootCrash = r == ESP_RST_PANIC || r == ESP_RST_INT_WDT || r == ESP_RST_TASK_WDT ||
                   r == ESP_RST_WDT || r == ESP_RST_BROWNOUT;
   bootReason = resetReasonTxt(r);
+  bootReason += " (Code " + String(r) + ")";
   dlog("===== RetroRadio v" FW_VERSION " gestartet (Start Nr. %lu), Grund: %s =====",
        (unsigned long)rlog.boots, bootReason.c_str());
 }
@@ -627,6 +632,7 @@ static void audioTask(void *) {
       wantStation = playReq;
       if (!openStream(wantStation)) retryAt = millis() + RETRY_MS;
     }
+    if (playReq != -2 || release) lastCallUs = 0;
 
     if (aMp3->isRunning()) {
       uint32_t t0 = micros(), ur = dg.underruns;
@@ -678,6 +684,7 @@ static void audioTask(void *) {
     if (!aMp3->isRunning() && wantStation >= 0 && playState == PS_ERROR &&
                (int32_t)(millis() - retryAt) >= 0) {
       if (!openStream(wantStation)) retryAt = millis() + RETRY_MS;
+      lastCallUs = 0;
     }
   }
 }
@@ -1863,14 +1870,15 @@ void loop() {
   // Diagnose: Zusammenfassung alle 5 min, Warnungen sofort
   static uint32_t lastSum = 0, lastHeapWarn = 0, lastHangWarn = 0;
   if (now - lastSum >= 300000UL || (lastSum == 0 && now > 60000)) { lastSum = now; diagSummary(); }
-  if (ESP.getFreeHeap() < 25000 && now - lastHeapWarn > 60000) {
+  if (ESP.getFreeHeap() < 20000 && now - lastHeapWarn > 60000) {
     lastHeapWarn = now;
     dlog("[Diag] WARNUNG: nur noch %u KB Speicher frei (Block %u KB)", ESP.getFreeHeap() / 1024,
          ESP.getMaxAllocHeap() / 1024);
   }
-  if (now - dgBeat > 15000 && now - lastHangWarn > 60000) {
+  int32_t sinceBeat = (int32_t)(now - dgBeat);
+  if (sinceBeat > 15000 && now - lastHangWarn > 60000) {
     lastHangWarn = now;
-    dlog("[Diag] WARNUNG: Audio-Task reagiert seit %lu s nicht", (unsigned long)((now - dgBeat) / 1000));
+    dlog("[Diag] WARNUNG: Audio-Task reagiert seit %ld s nicht", (long)(sinceBeat / 1000));
   }
 
   // Hotspot läuft lange ohne Besucher, aber ein WLAN ist gespeichert
