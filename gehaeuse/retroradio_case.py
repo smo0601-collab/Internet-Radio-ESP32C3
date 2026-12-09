@@ -10,8 +10,11 @@ steht hochkant an der rechten Wand; Verstärker hängt in Schienen unter dem Dec
 Front ohne vertiefte Flächen, alles stützenfrei druckbar (Front auf dem Druckbett).
 
 Erzeugt:
-  RetroRadio_Gehaeuse.3mf      Schale + Rückwand + 4 Tastenkappen, druckfertig ausgerichtet
-  RetroRadio_Schale.stl / RetroRadio_Rueckwand.stl / RetroRadio_Tastenkappen.stl
+  RetroRadio_Gehaeuse.3mf      Schale + Rückwand + 4 Tastenkappen, druckfertig ausgerichtet,
+                               ZWEIFARBIG: Schriftzug und Tastensymbole sind eigene Teile
+                               (Filament 2), in Bambu Studio / OrcaSlicer schon zugeordnet
+  RetroRadio_Schale.stl / RetroRadio_Schale_Schriftzug.stl / RetroRadio_Rueckwand.stl
+  RetroRadio_Tastenkappen.stl / RetroRadio_Tastenkappen_Symbole.stl
 
 Koordinaten: X = Breite, Y = Tiefe (Front bei y = 0), Z = Höhe (Boden bei z = 0), mm.
 
@@ -21,7 +24,7 @@ Koordinaten: X = Breite, Y = Tiefe (Front bei y = 0), Z = Höhe (Boden bei z = 0
 import math
 import numpy as np
 import trimesh
-from manifold3d import Manifold, CrossSection, FillRule
+from manifold3d import Manifold, CrossSection, FillRule, JoinType
 from matplotlib.textpath import TextPath
 from matplotlib.font_manager import FontProperties
 
@@ -99,8 +102,10 @@ AMP_HDR_ZONE  = 4.5                # hinten: Stiftleiste, dort keine Schienenlip
 BOSS_D, BOSS_HOLE, SCREW_CLEAR, BOSS_LEN = 7.0, 2.6, 3.3, 9.0
 
 FEET_H = 2.0
-BADGE_TEXT = "RetroRadio"         # gravierter Schriftzug unten rechts
-BADGE_SIZE = 6.0
+BADGE_LINE1, BADGE_SIZE1 = "Smo\u2019s", 4.6      # Schriftzug unten rechts, zweizeilig
+BADGE_LINE2, BADGE_SIZE2 = "RetroRadio", 6.4
+INLAY_D    = 0.6                   # Tiefe der farbigen Einlagen (3 Schichten à 0,2 mm)
+INLAY_GROW = 0.12                  # Schrift/Symbole je Seite verdicken
 
 SHELL_D_ = D - 2.4
 ESP_Y0   = SHELL_D_ - 0.2 - USB_OVER - ESP_PCB_L      # Vorderkante ESP-Platine
@@ -117,9 +122,11 @@ def rr_points(x0, z0, x1, z1, r, n=20, rb=None):
             pts.append((cx + rr * math.cos(a), cz + rr * math.sin(a)))
     return pts
 
-def prism_xz(pts, y0, y1, fill=FillRule.Positive, multi=False):
+def prism_xz(pts, y0, y1, fill=FillRule.Positive, multi=False, grow=0.0):
     polys = [np.asarray(p, float) for p in pts] if multi else [np.asarray(pts, float)]
     cs = CrossSection(polys, fill)
+    if grow:
+        cs = cs.offset(grow, JoinType.Round, 2.0, 24)      # Striche verdicken (druckbar mit 0,4er Düse)
     return Manifold.extrude(cs, y1 - y0).rotate([90, 0, 0]).translate([0, y1, 0])
 
 def _yz_prism(pts_yz, x0, x1):
@@ -169,9 +176,22 @@ def text_polys(txt, x, z, size, family="DejaVu Sans", style="normal"):
 def symbol_polys(sym, x, z, s):
     if sym == "up":   return [_ccw([(x, z + s/2), (x - s/2, z - s/2), (x + s/2, z - s/2)])]
     if sym == "down": return [_ccw([(x, z - s/2), (x + s/2, z + s/2), (x - s/2, z + s/2)])]
-    if sym == "menu": return [_ccw([(x - s/2, z + d - 0.28), (x + s/2, z + d - 0.28),
-                                    (x + s/2, z + d + 0.28), (x - s/2, z + d + 0.28)]) for d in (-s/3, 0, s/3)]
-    return text_polys(sym, x, z, s * 0.75)
+    if sym == "menu": return [_ccw([(x - s/2, z + d - 0.3), (x + s/2, z + d - 0.3),
+                                    (x + s/2, z + d + 0.3), (x - s/2, z + d + 0.3)]) for d in (-s/2.6, 0, s/2.6)]
+    return text_polys(sym, x, z, s * 1.2)
+
+def badge_polys():
+    bx0, bx1 = GR_X1 + 3.0, W - 6.0
+    cx = (bx0 + bx1) / 2
+    bz = (SPK_Z0 + 4 + MOD_CZ - MOD_H / 2 - 1) / 2
+    p = text_polys(BADGE_LINE1, cx, bz + 7.2, BADGE_SIZE1, "DejaVu Serif", "italic")
+    p += text_polys(BADGE_LINE2, cx, bz + 0.4, BADGE_SIZE2, "DejaVu Serif", "italic")
+    p.append(_ccw([(bx0 + 4, bz - 4.6), (bx1 - 4, bz - 4.6), (bx1 - 4, bz - 3.9), (bx0 + 4, bz - 3.9)]))
+    return p
+
+def make_badge():
+    """Farbige Einlage für den Schriftzug (bündig mit der Front)."""
+    return prism_xz(badge_polys(), 0, INLAY_D, FillRule.EvenOdd, multi=True, grow=INLAY_GROW)
 
 def boss_positions():
     kt = ((R_PROF - WALL_S) - BOSS_D / 2 + 0.5) / math.sqrt(2)
@@ -260,12 +280,8 @@ def make_shell():
             shell = shell + cyl_y(px, pz, POST_TIP_D / 2, Y_PCB - POST_TIP_L - 0.01, Y_PCB)
             shell = shell - cyl_y(px, pz, POST_PILOT / 2, 1.2, Y_PCB + 1)
 
-    # --- Typenschild: gravierter Schriftzug mit Zierlinie unter dem Bedienfeld
-    bx0, bx1 = GR_X1 + 3.0, W - 6.0
-    bz = (SPK_Z0 + 4 + MOD_CZ - MOD_H / 2 - 1) / 2
-    polys = text_polys(BADGE_TEXT, (bx0 + bx1) / 2, bz + 1.2, BADGE_SIZE, "DejaVu Serif", "italic")
-    polys.append(_ccw([(bx0 + 4, bz - 4.2), (bx1 - 4, bz - 4.2), (bx1 - 4, bz - 3.6), (bx0 + 4, bz - 3.6)]))
-    shell = shell - prism_xz(polys, -1, 0.5, FillRule.EvenOdd, multi=True)
+    # --- Typenschild: Schriftzug mit Zierlinie, Vertiefung für die farbige Einlage
+    shell = shell - prism_xz(badge_polys(), -1, INLAY_D, FillRule.EvenOdd, multi=True, grow=INLAY_GROW)
 
     inner_clip = prism_xz(profile(WALL_S - 0.3), WALL_F - 0.3, SHELL_D)   # bis in die Wände
 
@@ -362,40 +378,101 @@ def make_cap(i, laid_flat=True):
     nub = cyl_y(kx, kz, 1.0, Y_FLANGE0 + CAP_FL_T - 0.01, Y_FLANGE0 + CAP_FL_T + 0.35, 24)
     cap = head + shaft + flange + nub
     sym = symbol_polys(CAP_SYM[i], kx, kz, 2.6)
-    cap = cap - prism_xz(sym, y_head0 - 1, y_head0 + 0.45, FillRule.EvenOdd, multi=True)
+    cap = cap - prism_xz(sym, y_head0 - 1, y_head0 + INLAY_D, FillRule.EvenOdd, multi=True, grow=INLAY_GROW)
     return cap
+
+def make_cap_symbol(i):
+    """Farbige Einlage für das Tastensymbol (bündig mit dem Kopf)."""
+    kx, kz = key_pos(i)
+    y_head0 = -CAP_GAP - CAP_HEAD_T
+    return prism_xz(symbol_polys(CAP_SYM[i], kx, kz, 2.6), y_head0, y_head0 + INLAY_D, FillRule.EvenOdd, multi=True,
+                    grow=INLAY_GROW)
 
 # ====================================================================== EXPORT
 def to_trimesh(m):
     x = m.to_mesh()
     return trimesh.Trimesh(np.array(x.vert_properties)[:, :3], np.array(x.tri_verts), process=False)
 
+def write_3mf(path, objects):
+    """objects: [(Name, [(Teilname, trimesh, Filament), ...]), ...]
+    Jedes Objekt besteht aus Teilen (3MF-Komponenten). Für Bambu Studio / OrcaSlicer
+    wird die Filamentzuordnung in Metadata/model_settings.config mitgeliefert."""
+    import zipfile
+    from xml.sax.saxutils import quoteattr
+    res, build, cfg = [], [], []
+    oid = 1
+    for name, parts in objects:
+        comp_ids = []
+        cfg_parts = []
+        for pname, mesh, ext in parts:
+            v = "".join(f'<vertex x="{a:.4f}" y="{b:.4f}" z="{c:.4f}"/>' for a, b, c in mesh.vertices)
+            t = "".join(f'<triangle v1="{a}" v2="{b}" v3="{c}"/>' for a, b, c in mesh.faces)
+            res.append(f'<object id="{oid}" type="model" name={quoteattr(pname)}><mesh><vertices>{v}</vertices>'
+                       f'<triangles>{t}</triangles></mesh></object>')
+            comp_ids.append(oid)
+            cfg_parts.append(f'    <part id="{oid}" subtype="normal_part">\n'
+                             f'      <metadata key="name" value={quoteattr(pname)}/>\n'
+                             f'      <metadata key="extruder" value="{ext}"/>\n    </part>\n')
+            oid += 1
+        comps = "".join(f'<component objectid="{c}"/>' for c in comp_ids)
+        res.append(f'<object id="{oid}" type="model" name={quoteattr(name)}><components>{comps}</components></object>')
+        build.append(f'<item objectid="{oid}"/>')
+        cfg.append(f'  <object id="{oid}">\n    <metadata key="name" value={quoteattr(name)}/>\n'
+                   f'    <metadata key="extruder" value="{parts[0][2]}"/>\n' + "".join(cfg_parts) + '  </object>\n')
+        oid += 1
+    model = ('<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="de-DE" '
+             'xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">'
+             '<metadata name="Title">RetroRadio Gehaeuse</metadata><resources>' + "".join(res) +
+             '</resources><build>' + "".join(build) + '</build></model>')
+    ctypes = ('<?xml version="1.0" encoding="UTF-8"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+              '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+              '<Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/>'
+              '<Default Extension="config" ContentType="text/xml"/></Types>')
+    rels = ('<?xml version="1.0" encoding="UTF-8"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            '<Relationship Target="/3D/3dmodel.model" Id="rel0" '
+            'Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>')
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("[Content_Types].xml", ctypes)
+        z.writestr("_rels/.rels", rels)
+        z.writestr("3D/3dmodel.model", model)
+        z.writestr("Metadata/model_settings.config",
+                   '<?xml version="1.0" encoding="UTF-8"?>\n<config>\n' + "".join(cfg) + '</config>\n')
+
 if __name__ == "__main__":
     R = trimesh.transformations.rotation_matrix
-    shell, cover = make_shell(), make_cover()
+    shell, cover, badge = make_shell(), make_cover(), make_badge()
     caps = [make_cap(i) for i in range(4)]
+    syms = [make_cap_symbol(i) for i in range(4)]
     ts, tc = to_trimesh(shell), to_trimesh(cover)
     print("Schale  :", ts.is_watertight, ts.bounds.round(1).tolist(), round(ts.volume / 1000, 1), "cm3")
     print("Rückwand:", tc.is_watertight, tc.bounds.round(1).tolist())
+    print("Einlagen: Schriftzug", round((badge ^ shell).volume(), 3), "mm³ Überlappung,",
+          "Symbole", round(sum((syms[i] ^ caps[i]).volume() for i in range(4)), 3), "mm³ Überlappung")
     print("Modul-Mitte:", round(MOD_CX, 2), round(MOD_CZ, 2), " Platine vorn bei y =", round(Y_PCB, 2))
     print("ESP vorn bei y =", round(ESP_Y0, 2), " Verstärker vorn bei y =", round(AMP_Y0, 2))
 
-    # Druckausrichtung
-    s = ts.copy(); s.apply_transform(R(math.radians(90), [1, 0, 0])); s.apply_translation(-s.bounds[0])
-    c = tc.copy(); c.apply_transform(R(math.radians(-90), [1, 0, 0])); c.apply_translation(-c.bounds[0])
-    c.apply_translation([0, s.bounds[1][1] + 6, 0])
-    kp = []
-    for i, m in enumerate(caps):
-        t = to_trimesh(m); t.apply_transform(R(math.radians(90), [1, 0, 0]))   # Kopf (vorn) nach unten
-        t.apply_translation(-t.bounds[0]); t.apply_translation([i * 9.0, c.bounds[1][1] + 6, 0])
-        kp.append(t)
-    caps_t = trimesh.util.concatenate(kp)
-    s.export("RetroRadio_Schale.stl"); c.export("RetroRadio_Rueckwand.stl"); caps_t.export("RetroRadio_Tastenkappen.stl")
-    sc = trimesh.Scene()
-    sc.add_geometry(s, node_name="Schale", geom_name="Schale")
-    sc.add_geometry(c, node_name="Rueckwand", geom_name="Rueckwand")
-    for i, t in enumerate(kp):
-        sc.add_geometry(t, node_name=f"Taste_{i+1}_{CAP_SYM[i]}", geom_name=f"Taste_{i+1}")
-    sc.export("RetroRadio_Gehaeuse.3mf")
-    print("Druckplatte:", (sc.bounds[1] - sc.bounds[0]).round(1).tolist())
-    print("3MF geschrieben.")
+    def place(meshes, rot, offset):
+        """gleiche Lage für Körper und Einlage: drehen, an der Gruppe ausrichten, verschieben"""
+        out = [m.copy() for m in meshes]
+        for m in out: m.apply_transform(rot)
+        lo = np.min([m.bounds[0] for m in out], axis=0)
+        for m in out: m.apply_translation(offset - lo)
+        return out
+    s, sb = place([ts, to_trimesh(badge)], R(math.radians(90), [1, 0, 0]), np.zeros(3))
+    c, = place([tc], R(math.radians(-90), [1, 0, 0]), np.array([0, s.bounds[1][1] + 6, 0]))
+    kp, kc = [], []
+    for i in range(4):
+        k, ksym = place([to_trimesh(caps[i]), to_trimesh(syms[i])], R(math.radians(90), [1, 0, 0]),
+                        np.array([i * 9.0, c.bounds[1][1] + 6, 0]))      # Kopf (vorn) nach unten
+        kp.append(k); kc.append(ksym)
+    s.export("RetroRadio_Schale.stl"); sb.export("RetroRadio_Schale_Schriftzug.stl"); c.export("RetroRadio_Rueckwand.stl")
+    trimesh.util.concatenate(kp).export("RetroRadio_Tastenkappen.stl")
+    trimesh.util.concatenate(kc).export("RetroRadio_Tastenkappen_Symbole.stl")
+    objs = [("Schale", [("Schale", s, 1), ("Schriftzug", sb, 2)]),
+            ("Rueckwand", [("Rueckwand", c, 1)])]
+    for i in range(4):
+        objs.append((f"Taste_{i+1}_{CAP_SYM[i]}", [(f"Kappe_{CAP_SYM[i]}", kp[i], 1), (f"Symbol_{CAP_SYM[i]}", kc[i], 2)]))
+    write_3mf("RetroRadio_Gehaeuse.3mf", objs)
+    allb = np.array([m.bounds for m in [s, c] + kp])
+    print("Druckplatte:", (allb[:, 1].max(0) - allb[:, 0].min(0)).round(1).tolist())
+    print("3MF geschrieben (zweifarbig).")

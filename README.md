@@ -184,8 +184,8 @@ Gehäuse-Version 3. Außenmaß **102 × 67 × 46 mm** (B × H × T) plus 2 mm F�
 
 ### Dateien (`gehaeuse/`)
 
-- `RetroRadio_Gehaeuse.3mf`: alle Teile auf einer Platte (Schale, Rückwand, 4 Tastenkappen), druckfertig ausgerichtet, ca. 102 × 153 mm. Passt auch auf 180-mm-Drucker wie den A1 mini.
-- `RetroRadio_Schale.stl`, `RetroRadio_Rueckwand.stl`, `RetroRadio_Tastenkappen.stl`: einzeln
+- `RetroRadio_Gehaeuse.3mf`: alle Teile auf einer Platte (Schale, Rückwand, 4 Tastenkappen), druckfertig ausgerichtet, ca. 102 × 153 mm. **Zweifarbig:** Der Schriftzug „Smo’s RetroRadio“ und die Tastensymbole sind eigene Teile und in Bambu Studio / OrcaSlicer schon **Filament 2** zugeordnet. Passt auch auf 180-mm-Drucker wie den A1 mini.
+- `RetroRadio_Schale.stl` + `RetroRadio_Schale_Schriftzug.stl`, `RetroRadio_Rueckwand.stl`, `RetroRadio_Tastenkappen.stl` + `RetroRadio_Tastenkappen_Symbole.stl`: einzeln. Für andere Slicer die beiden Dateien jeweils zusammen als ein Objekt mit zwei Teilen laden (z. B. PrusaSlicer: auf „Ja“ bei „mehrteiliges Objekt“).
 - `retroradio_case.py`: parametrisches Modell. Maße oben anpassen, dann `python3 retroradio_case.py`.
 
 ### Drucken
@@ -193,9 +193,11 @@ Gehäuse-Version 3. Außenmaß **102 × 67 × 46 mm** (B × H × T) plus 2 mm F�
 PLA oder PETG, 0,2 mm Schichthöhe (Tastenkappen besser 0,12 mm), 3 Wandlinien, 15 % Infill, **keine Stützen**.
 - **Schale:** mit der Front auf dem Druckbett. Die Front ist durchgehend glatt: Der Grill besteht aus durchgehenden senkrechten Schlitzen, das Display-Fenster hat gerade Wände mit nur 0,8 mm Fase. Es gibt keine vertieften Flächen, die in der Luft hängen würden. Zierlinien und Schriftzug sind nur schmale, 0,4 mm tiefe Rillen. Alle Halter im Inneren laufen in Druckrichtung und beginnen mit 45°-Schrägen. Schraubdome, Schienen und Leisten drucken deshalb ohne Stützen.
 - **Rückwand:** mit der Außenseite nach unten.
-- **Tastenkappen:** mit dem Kopf nach unten. Die Symbole ▲ ▼ OK ≡ sind in den Kopf graviert.
+- **Tastenkappen:** mit dem Kopf nach unten. Die Symbole ▲ ▼ OK ≡ liegen bündig im Kopf.
 
-Farb-Tipp: Gehäuse in Pastell (Mint, Creme, Rot), Tastenkappen in Creme. Die gravierten Zierlinien, den Schriftzug und die Symbole kannst du mit Gold- oder Acrylfarbe auslegen und die Oberfläche abwischen.
+**Zweifarbig drucken (AMS, MMU oder Farbwechsel):** Schriftzug und Symbole sind 0,6 mm tiefe Einlagen. Sie liegen direkt auf dem Druckbett, es wechselt also nur in den ersten 3 Schichten die Farbe. Das geht schnell und braucht kaum Spülmaterial. Ohne Mehrfarbdrucker druckst du einfarbig und füllst die Vertiefungen danach mit Acrylfarbe.
+
+Farb-Tipp: Gehäuse in Mint oder Rot, Kappen in Creme mit braunen Symbolen, Schriftzug in Creme oder Gold.
 
 ### Lose Tastenkappen
 
@@ -268,6 +270,7 @@ Bleibt ein Firmware-Update 30 Sekunden lang ohne neue Daten stehen, startet das 
 
 | Version | Änderungen |
 |---|---|
+| Gehäuse v3 | Lautsprecher 17 mm, ESP mit Stiftleisten nach unten (hochkant), Verstärker unter dem Deckel, druckfreundliche Front mit Schlitzgrill, zweifarbiger Schriftzug „Smo’s RetroRadio“ und Tastensymbole |
 | 1.7.2 | Speicher: Stream-Puffer lässt 120 KB frei (vorher sank der freie Speicher beim Abspielen bis auf 1 KB, das WLAN wurde langsam), Ausgabepuffer 8 statt 10. Diagnose: Startgrund mit Code, keine falsche Warnung „Audio-Task reagiert nicht“, Senderwechsel zählt nicht mehr als Aussetzer. |
 | 1.7.1 | Web-Update: Fehler im Klartext (z. B. falsches Partitionsschema, falsche Datei), Prüfung der Datei schon im Browser, Partitionen in der Diagnose. |
 | 1.7.0 | Diagnose: Fehlerprotokoll (übersteht Abstürze), Messwerte für Aussetzer, CPU-Last, WLAN und Speicher in der Web-Oberfläche und am Radio, Update-Wächter. Gegen Hacken: Ausgabepuffer zum Verstärker verdoppelt, USB-Ausgabe blockiert die Wiedergabe nicht mehr, Stream-Puffer 64 KB. |
