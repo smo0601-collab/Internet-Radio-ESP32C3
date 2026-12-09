@@ -4,7 +4,7 @@
 
 Ein kleines Internetradio im Stil der 50er-Jahre mit ESP32-C3 SuperMini, 0,96"-OLED mit 4 Tasten, MAX98357A-Verstärker und 3-W-Lautsprecher. Das kompakte Gehäuse (102 × 67 × 44 mm) ist komplett 3D-druckbar. Bedient wird es am Gerät über 4 Tasten oder im Browser.
 
-**Version 1.9.1** · [Anleitung als PDF](docs/RetroRadio_Anleitung.pdf) · [Releases](../../releases)
+**Version 1.9.2** · [Anleitung als PDF](docs/RetroRadio_Anleitung.pdf) · [Releases](../../releases)
 
 ## Funktionen
 
@@ -265,6 +265,7 @@ Was die Werte bedeuten:
 | **Empfang** | ankommende Datenrate in kbit/s | sollte etwa der Bitrate des Senders entsprechen |
 | **Letzter Start: SPANNUNGSEINBRUCH** | Die Versorgung bricht ein, meist bei lauter Musik | stärkeres Netzteil (≥ 1 A), kurzes USB-Kabel, Lautstärke testen |
 | **Letzter Start: ABSTURZ** | Programmfehler oder Watchdog | Absturz-Protokoll herunterladen und mitschicken |
+| **Speicherabzug** | erscheint nach einem Absturz: in welchem Programmteil (Task) und an welcher Adresse es passiert ist | mitschicken. Mit der `RetroRadio_<Version>_debug.elf` aus dem Release lassen sich die Adressen Funktionen im Code zuordnen. |
 | **Speicher** | freier Speicher jetzt und Minimum seit dem Start | während der Wiedergabe sollten über 30 KB frei sein; unter 20 KB bremst das WLAN, Aussetzer folgen |
 | **MP3-Fehler** | einige direkt nach jedem Senderstart sind normal (Einstieg mitten im Datenstrom) | nur bedenklich, wenn sie während der Wiedergabe ständig steigen |
 
@@ -288,6 +289,7 @@ Bleibt ein Firmware-Update 30 Sekunden lang ohne neue Daten stehen, startet das 
 
 | Version | Änderungen |
 |---|---|
+| 1.9.2 | Diagnose liest den Speicherabzug des letzten Absturzes aus (Task, Adresse, Ursache, Stapel). Jedes Release enthält die `…_debug.elf` zum Zuordnen der Adressen. |
 | 1.9.1 | Anzeigen: Große Uhr, Zeichenregen und Snake entfernt, dafür Oszilloskop (echte Wellenform) und Welle (Sinuskurven, folgen der Musik) |
 | 1.9.0 | 6 Anzeigen für den Radio-Bildschirm (Klassisch, Große Uhr, VU-Meter, Equalizer, Zeichenregen, Snake), neuer Reiter „Anzeige“ und Menüpunkt „Anzeige“, Pegelmessung im Audio-Ausgang |
 | 1.8.1 | Reiter ließen sich nicht wählen, wenn der Browser noch das alte Stylesheet gespeichert hatte. Das Stylesheet wird jetzt mit der Version geladen. |

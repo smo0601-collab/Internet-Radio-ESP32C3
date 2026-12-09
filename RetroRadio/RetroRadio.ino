@@ -52,10 +52,18 @@
 #include <Update.h>
 #include <esp_ota_ops.h>
 #include <time.h>
+#if __has_include("esp_core_dump.h")
+#include "esp_core_dump.h"
+#endif
+#if defined(CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH) && defined(CONFIG_ESP_COREDUMP_DATA_FORMAT_ELF)
+#define HAVE_COREDUMP 1
+#else
+#define HAVE_COREDUMP 0
+#endif
 #include <ArduinoOTA.h>
 #include <LittleFS.h>
 #include <vector>
-#define FW_VERSION "1.9.1"
+#define FW_VERSION "1.9.2"
 #include "webui.h"
 
 #include "AudioFileSourceICYStream.h"
@@ -252,6 +260,7 @@ volatile uint32_t otaBytes  = 0;
 uint32_t otaNextLog = 0;
 int      otaLastPct = -1;
 String   bootReason;
+String   coreSummary;              // Speicherabzug des letzten Absturzes (beim Start gelesen)
 bool     lastBootCrash = false;
 uint32_t crashCount = 0;
 TaskHandle_t audioTaskH = nullptr;
@@ -335,16 +344,90 @@ void diagInit() {
 // nach prefs.begin() und LittleFS.begin(): Absturz dauerhaft festhalten
 void diagAfterFs() {
   crashCount = prefs.getUInt("crashes", 0);
+  readCoreDump();
   if (!lastBootCrash) return;
   prefs.putUInt("crashes", ++crashCount);
   prefs.putString("crashWhy", bootReason);
   File f = LittleFS.open("/absturz.txt", "w");
   if (f) {
     f.printf("RetroRadio v%s - Absturz, Grund: %s\n\n", FW_VERSION, bootReason.c_str());
+    if (coreSummary.length()) { f.print(coreSummary); f.print("\n"); }
     f.print(logText());
     f.close();
   }
+  if (coreSummary.length()) {
+    int a = 0;
+    while (a < (int)coreSummary.length()) {
+      int e = coreSummary.indexOf('\n', a);
+      if (e < 0) e = coreSummary.length();
+      dlog("[Diag] %s", coreSummary.substring(a, e).c_str());
+      a = e + 1;
+    }
+  }
   dlog("[Diag] Absturz-Protokoll gespeichert (%lu Abstuerze insgesamt)", (unsigned long)crashCount);
+}
+
+// Speicherabzug des letzten Absturzes (legt der ESP32 selbst im Flash ab)
+
+static const char *mcauseTxt(uint32_t c) {
+  switch (c & 0x1F) {
+    case 0: return "Sprungziel falsch ausgerichtet";
+    case 1: return "Befehl aus ungueltiger Adresse";
+    case 2: return "ungueltiger Befehl";
+    case 3: return "Haltepunkt/abort()";
+    case 4: return "Lesezugriff falsch ausgerichtet";
+    case 5: return "Lesezugriff auf ungueltige Adresse";
+    case 6: return "Schreibzugriff falsch ausgerichtet";
+    case 7: return "Schreibzugriff auf ungueltige Adresse";
+    default: return "sonstige Ausnahme";
+  }
+}
+
+void readCoreDump() {
+  coreSummary = "";
+#if HAVE_COREDUMP
+  if (esp_core_dump_image_check() != ESP_OK) return;
+  esp_core_dump_summary_t *sm = (esp_core_dump_summary_t *)calloc(1, sizeof(esp_core_dump_summary_t));
+  if (!sm) return;
+  if (esp_core_dump_get_summary(sm) == ESP_OK) {
+    char b[200];
+    snprintf(b, sizeof(b), "Speicherabzug:   Task \"%s\", PC 0x%08lx, Firmware %.8s\n", sm->exc_task,
+             (unsigned long)sm->exc_pc, (const char *)sm->app_elf_sha256);
+    coreSummary += b;
+#if defined(__riscv)
+    snprintf(b, sizeof(b), "                 %s (mcause %lu, Adresse 0x%08lx), RA 0x%08lx, SP 0x%08lx\n",
+             mcauseTxt(sm->ex_info.mcause), (unsigned long)sm->ex_info.mcause, (unsigned long)sm->ex_info.mtval,
+             (unsigned long)sm->ex_info.ra, (unsigned long)sm->ex_info.sp);
+    coreSummary += b;
+    // mögliche Rücksprungadressen aus dem Stapel (Programmcode liegt bei 0x42xxxxxx / 0x403xxxxx)
+    String st = "                 Stapel:";
+    int n = 0;
+    for (uint32_t i = 0; i + 4 <= sm->exc_bt_info.dump_size && n < 12; i += 4) {
+      uint32_t w;
+      memcpy(&w, sm->exc_bt_info.stackdump + i, 4);
+      if ((w >= 0x42000000 && w < 0x42800000) || (w >= 0x40380000 && w < 0x403E0000)) {
+        snprintf(b, sizeof(b), " %08lx", (unsigned long)w);
+        st += b; n++;
+      }
+    }
+    coreSummary += st + "\n";
+#else
+    for (uint32_t i = 0; i < sm->exc_bt_info.depth && i < 12; i++) {
+      snprintf(b, sizeof(b), " %08lx", (unsigned long)sm->exc_bt_info.bt[i]);
+      coreSummary += b;
+    }
+    coreSummary += "\n";
+#endif
+  }
+  free(sm);
+#endif
+}
+
+void eraseCoreDump() {
+#if HAVE_COREDUMP
+  esp_core_dump_image_erase();
+#endif
+  coreSummary = "";
 }
 
 String uptimeTxt() {
@@ -380,6 +463,7 @@ String diagText() {
   }
   add("Abstuerze:       %lu%s%s", (unsigned long)crashCount, crashCount ? "  zuletzt: " : "",
       crashCount ? prefs.getString("crashWhy", "").c_str() : "");
+  if (coreSummary.length()) t += coreSummary;
   add("Speicher:        frei %u KB, Minimum %u KB, groesster Block %u KB",
       ESP.getFreeHeap() / 1024, ESP.getMinFreeHeap() / 1024, ESP.getMaxAllocHeap() / 1024);
   add("WLAN:            %s, %d dBm, Kanal %d, Trennungen %lu", WiFi.SSID().c_str(), WiFi.RSSI(),
@@ -1886,6 +1970,7 @@ static void handleDiagReset() {
   prefs.remove("crashWhy");
   crashCount = 0;
   LittleFS.remove("/absturz.txt");
+  eraseCoreDump();
   dg = DiagStats{};
   dlog("[Diag] Protokoll und Zaehler geloescht");
   server.send(200, TXT, "Protokoll und Z\xC3\xA4hler gel\xC3\xB6scht.");
