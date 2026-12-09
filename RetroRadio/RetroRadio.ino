@@ -56,11 +56,10 @@
 #include "webui.h"
 
 #include "AudioFileSourceICYStream.h"
-#include "AudioFileSourceBuffer.h"
 #include "AudioGeneratorMP3a.h"   // Helix-MP3-Decoder (schneller als libmad)
 #include "AudioOutputI2S.h"
 
-#define FW_VERSION "1.5"
+#define FW_VERSION "1.6"
 
 // =========================== PINBELEGUNG ===================================
 // Optimiert für Dupont-Steckkabel am ESP32-C3 SuperMini (Stiftleisten nach oben):
@@ -139,7 +138,14 @@ SemaphoreHandle_t stMutex;               // schützt "stations" gegen den Audio-
 #define VOL_MAX          20
 #define VOL_DEFAULT      8
 #define MAX_GAIN         1.0f      // 1.0 = volle Aussteuerung (MAX98357A hat +9 dB)
-#define STREAM_BUF_SIZE  (24 * 1024)
+// Stream-Puffer: so groß wie möglich (max. STREAM_BUF_MAX), es bleiben aber
+// mindestens HEAP_RESERVE Bytes für WLAN und Web-Oberfläche frei.
+// Bei 128 kbit/s sind 16 KB etwa 1 Sekunde Musik.
+#define STREAM_BUF_MAX   (128 * 1024)
+#define STREAM_BUF_MIN   (24 * 1024)
+#define HEAP_RESERVE     (60 * 1024)
+#define PREFILL_PCT      50        // vor dem Start / nach Aussetzern bis hier füllen
+#define PREFILL_MAX_MS   8000      // höchstens so lange auf den Füllstand warten
 #define RETRY_MS         4000
 #define STATION_DELAY_MS 700       // Wartezeit nach Senderwechsel per Taste
 #define SAVE_DELAY_MS    3000      // Einstellungen verzögert speichern (Flash schonen)
@@ -165,7 +171,10 @@ U8G2_SSD1306_128X64_NONAME_F_HW_I2C u8g2(U8G2_R0, U8X8_PIN_NONE);
 Preferences prefs;
 
 // ---------------- gemeinsamer Zustand Audio-Task <-> UI --------------------
-enum PlayState : uint8_t { PS_STOPPED, PS_CONNECTING, PS_PLAYING, PS_ERROR };
+enum PlayState : uint8_t { PS_STOPPED, PS_CONNECTING, PS_PLAYING, PS_ERROR, PS_BUFFERING };
+volatile uint8_t  bufPct  = 0;      // Füllstand des Stream-Puffers in %
+volatile uint32_t bufSize = 0;      // tatsächliche Puffergröße in Bytes
+volatile bool     audioReqPending = false;   // Senderwechsel/Stopp wartet
 volatile PlayState playState = PS_STOPPED;
 
 enum CmdType : uint8_t { CMD_PLAY, CMD_STOP, CMD_VOL };
@@ -196,8 +205,80 @@ uint32_t saveAt = 0;
 static AudioOutputI2S            *aOut = nullptr;
 static AudioGeneratorMP3a        *aMp3 = nullptr;
 static AudioFileSourceICYStream  *aSrc = nullptr;
-static AudioFileSourceBuffer     *aBuf = nullptr;
 static uint8_t                   *aBufMem = nullptr;
+
+// Ringpuffer zwischen Netzwerk-Stream und MP3-Decoder.
+// - füllt bei jedem Durchlauf nicht-blockierend nach (fill)
+// - puffert vor dem Start und nach einem Aussetzer bis PREFILL_PCT vor
+class RingSource : public AudioFileSource {
+public:
+  RingSource(AudioFileSource *s, uint8_t *mem, uint32_t sz) : src(s), buf(mem), size(sz) {}
+  bool     isOpen() override  { return src && src->isOpen(); }
+  bool     close() override   { return src ? src->close() : true; }
+  uint32_t getSize() override { return src ? src->getSize() : 0; }
+  uint32_t getPos() override  { return pos; }
+  bool     seek(int32_t, int) override { return false; }
+  bool     loop() override    { if (!src->loop()) return false; fill(); return true; }
+
+  // nicht-blockierend so viel nachladen, wie das Netzwerk gerade liefert
+  void fill() {
+    while (used < size) {
+      uint32_t w = (rd + used) % size;
+      uint32_t n = min(size - used, size - w);
+      if (n > 4096) n = 4096;
+      uint32_t got = src->readNonBlock(buf + w, n);
+      if (!got) break;
+      used += got;
+    }
+    bufPct = (uint8_t)((uint64_t)used * 100 / size);
+  }
+
+  // blockierend bis PREFILL_PCT füllen; bricht bei neuem Befehl oder Timeout ab
+  bool prefill() {
+    uint32_t target = (uint64_t)size * PREFILL_PCT / 100, t0 = millis();
+    PlayState before = playState;
+    playState = PS_BUFFERING;
+    while (used < target && millis() - t0 < PREFILL_MAX_MS) {
+      if (audioReqPending) break;                          // Senderwechsel/Stopp
+      if (!src->isOpen()) break;
+      uint32_t u = used;
+      fill();
+      if (used == u) vTaskDelay(pdMS_TO_TICKS(10));
+    }
+    playState = (before == PS_BUFFERING) ? PS_PLAYING : before;
+    if (playState == PS_CONNECTING) playState = PS_PLAYING;
+    return used > 0;
+  }
+
+  uint32_t read(void *data, uint32_t len) override {
+    if (used < len) {                                       // Aussetzer -> nachpuffern
+      fill();
+      if (used < len) {
+        Serial.println("[Audio] Puffer leer, puffere nach ...");
+        if (aOut) aOut->flush();     // Stille in die DMA-Puffer, sonst brummt der Verstärker
+        prefill();
+      }
+    }
+    uint32_t n = min(len, used), done = 0;
+    uint8_t *out = (uint8_t *)data;
+    while (done < n) {
+      uint32_t chunk = min(n - done, size - rd);
+      memcpy(out + done, buf + rd, chunk);
+      rd = (rd + chunk) % size;
+      done += chunk;
+    }
+    used -= n; pos += n;
+    bufPct = (uint8_t)((uint64_t)used * 100 / size);
+    return n;
+  }
+  uint32_t readNonBlock(void *data, uint32_t len) override { return read(data, min(len, used)); }
+
+private:
+  AudioFileSource *src;
+  uint8_t *buf;
+  uint32_t size, rd = 0, used = 0, pos = 0;
+};
+static RingSource                *aBuf = nullptr;
 
 static float volToGain(int v) {
   float f = (float)v / VOL_MAX;
@@ -265,7 +346,13 @@ static bool openStream(int idx) {
     playState = PS_ERROR;
     return false;
   }
-  aBuf = new AudioFileSourceBuffer(aSrc, aBufMem, STREAM_BUF_SIZE);
+  aBuf = new RingSource(aSrc, aBufMem, bufSize);
+  aBuf->prefill();                                  // erst einige Sekunden vorpuffern
+  if (audioReqPending) {                            // inzwischen anderer Sender / Stopp
+    closeStream();
+    playState = PS_STOPPED;
+    return true;
+  }
   if (!aMp3->begin(aBuf, aOut)) {
     Serial.println("[Audio] Decoder-Start fehlgeschlagen");
     closeStream();
@@ -278,7 +365,15 @@ static bool openStream(int idx) {
 }
 
 static void audioTask(void *) {
-  aBufMem = (uint8_t *)malloc(STREAM_BUF_SIZE);
+  // Puffer so groß wie möglich anlegen, aber Reserve für WLAN/Web lassen
+  for (uint32_t sz = STREAM_BUF_MAX; sz >= STREAM_BUF_MIN; sz -= 8 * 1024) {
+    if (ESP.getMaxAllocHeap() < sz + 4096 || ESP.getFreeHeap() < sz + HEAP_RESERVE) continue;
+    aBufMem = (uint8_t *)malloc(sz);
+    if (aBufMem) { bufSize = sz; break; }
+  }
+  if (!aBufMem) { bufSize = 16 * 1024; aBufMem = (uint8_t *)malloc(bufSize); }
+  Serial.printf("[Audio] Stream-Puffer: %u KB (ca. %u s bei 128 kbit/s), freier Heap danach: %u\n",
+                bufSize / 1024, bufSize / 16000, ESP.getFreeHeap());
   aOut = new AudioOutputI2S();
   aOut->SetPinout(PIN_I2S_BCLK, PIN_I2S_LRC, PIN_I2S_DOUT);
   aOut->SetOutputModeMono(true);
@@ -293,6 +388,7 @@ static void audioTask(void *) {
     AudioCmd c;
     int  playReq = -2;                         // -2 = nichts, -1 = stopp
     TickType_t wait = aMp3->isRunning() ? 0 : pdMS_TO_TICKS(50);
+    audioReqPending = false;
     while (xQueueReceive(audioQ, &c, wait) == pdTRUE) {
       wait = 0;
       if (c.type == CMD_VOL)  aOut->SetGain(volToGain(c.arg));
@@ -325,6 +421,7 @@ static void audioTask(void *) {
 
 static void audioSend(CmdType t, int arg = 0) {
   AudioCmd c{ t, (int16_t)arg };
+  if (t != CMD_VOL) audioReqPending = true;
   xQueueSend(audioQ, &c, 0);
 }
 
@@ -467,6 +564,7 @@ static void drawRadio() {
   const char *st = standby ? "" :
                    playState == PS_PLAYING ? "\xE2\x99\xAA" :   // ♪
                    playState == PS_CONNECTING ? "..." :
+                   playState == PS_BUFFERING ? "..." :
                    playState == PS_ERROR ? "!" : "";
   u8g2.setFont(u8g2_font_6x12_t_symbols);
   u8g2.drawUTF8(40, 9, st);
@@ -488,6 +586,7 @@ static void drawRadio() {
   const char *line = titleCopy;
   if (pendingStation >= 0)               line = "";
   else if (playState == PS_CONNECTING)   line = "Verbinde ...";
+  else if (playState == PS_BUFFERING)    { static char b[24]; snprintf(b, sizeof(b), "Puffere %u %%", bufPct); line = b; }
   else if (playState == PS_ERROR)        line = WiFi.status() == WL_CONNECTED ? "Sender nicht erreichbar" : "Kein WLAN";
   else if (playState == PS_STOPPED)      line = "Gestoppt";
   int tw = u8g2.getUTF8Width(line);
@@ -578,7 +677,8 @@ static void drawInfo() {
   u8g2.drawStr(0, 38, "      " MDNS_NAME ".local");
   snprintf(b, sizeof(b), "Login admin / %s", adminIsCustom ? "(eigenes PW)" : adminPass.c_str());
   u8g2.drawStr(0, 47, b);
-  snprintf(b, sizeof(b), "%d dBm  v" FW_VERSION, WiFi.RSSI());             u8g2.drawStr(0, 56, b);
+  snprintf(b, sizeof(b), "%ddBm Puf %uK %u%% v" FW_VERSION, WiFi.RSSI(), (unsigned)(bufSize / 1024), (unsigned)bufPct);
+  u8g2.drawStr(0, 56, b);
 }
 
 static void drawPortal() {
@@ -991,6 +1091,8 @@ static void handleStatus() {
   j += ",\"rssi\":"    + String(WiFi.RSSI());
   j += ",\"ip\":\""    + WiFi.localIP().toString() + "\"";
   j += ",\"heap\":"    + String(ESP.getFreeHeap());
+  j += ",\"buf\":"     + String((int)bufPct);
+  j += ",\"bufkb\":"   + String((int)(bufSize / 1024));
   j += ",\"ver\":\"" FW_VERSION "\"}";
   server.send(200, "application/json", j);
 }
@@ -1402,7 +1504,7 @@ void loop() {
 
   // periodisch neu zeichnen (Status, WLAN-Balken, Cursor, Overlay-Ende)
   static uint32_t lastDraw = 0;
-  uint32_t period = screen == SCR_WIFI_PASS ? 200 : 1000;
+  uint32_t period = screen == SCR_WIFI_PASS ? 200 : (playState == PS_BUFFERING ? 300 : 1000);
   if (now - lastDraw > period) dirty = true;
   static PlayState lastPs = PS_STOPPED;
   if (playState != lastPs) { lastPs = playState; dirty = true; }

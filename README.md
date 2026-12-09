@@ -9,6 +9,7 @@ Ein kleines Internetradio im Stil der 50er-Jahre mit ESP32-C3 SuperMini, 0,96"-O
 ## Funktionen
 
 - MP3-Webradio (http-Streams), Senderliste mit bis zu 50 Sendern, Titelanzeige als Lauftext
+- **Großer Stream-Puffer** (bis 128 KB ≈ 8 s): puffert vor dem Start vor und überbrückt WLAN-Aussetzer von mehreren Sekunden
 - Bedienung über die 4 Tasten des Display-Moduls (^ v # \*)
 - **Einrichtung per Handy:** Hotspot „RetroRadio-Setup“ mit Einrichtungsseite, alternativ WLAN-Eingabe per Tasten
 - **Web-Oberfläche** mit Admin-Passwort: Sender bearbeiten, Lautstärke, Helligkeit, Schlaf-Timer, WLAN und Passwort ändern
@@ -80,6 +81,15 @@ MAX98357A: **GAIN** und **SD** nicht belegen (9 dB, Mono-Mix). Lautsprecher-Litz
 4. Den Ordner `RetroRadio/` aus diesem Repository verwenden und darin `RetroRadio.ino` öffnen. Die Datei `webui.h` muss im selben Ordner liegen. Beim Download als ZIP von GitHub heißt der äußere Ordner `Internet-Radio-ESP32C3-main`, der Sketch liegt darin in `RetroRadio/`. Falls das Hochladen nicht startet: **BOOT** gedrückt halten, kurz **RST** drücken, dann BOOT loslassen.
 
 Die bekannte Bibliothek *ESP32-audioI2S* funktioniert nicht auf dem ESP32-C3, weil er nur einen Kern hat. Deshalb verwendet der Code *ESP8266Audio* mit dem Helix-MP3-Decoder.
+
+### Stream-Puffer
+
+Das Radio legt beim Start einen Puffer an, der so groß ist, wie der freie Speicher sicher zulässt. Höchstens sind es 128 KB, das sind bei 128 kbit/s etwa 8 Sekunden Musik. Für WLAN und Web-Oberfläche bleiben dabei mindestens 60 KB frei.
+- **Beim Senderwechsel:** Das Radio puffert vor, bis der Puffer zu 50 % gefüllt ist. Das dauert meist 2–4 Sekunden, das Display zeigt dabei „Puffere … %“.
+- **Während der Wiedergabe:** Der Puffer füllt sich weiter. Kurze WLAN-Aussetzer überbrückt er, ohne dass die Musik stoppt.
+- **Wenn er doch leerläuft:** Das Radio schaltet stumm (kein Brummen), puffert wieder auf 50 % und spielt weiter.
+
+Größe und Füllstand stehen unter **Menü → Info** („Puf 96K 80%“) und in der Web-Oberfläche. Die Grenzwerte `STREAM_BUF_MAX`, `HEAP_RESERVE` und `PREFILL_PCT` stehen oben im Sketch.
 
 ### Eigene Sender
 
@@ -211,7 +221,7 @@ Die Auflagen unter ESP (2 mm) und Verstärker (3 mm) liegen nur in der Mitte, di
 - **Senderliste wird nicht gespeichert / „LittleFS nicht verfügbar“ im Serial-Monitor:** falsches Partitionsschema. Mit „Minimal SPIFFS (… with OTA …)“ neu flashen.
 
 - **Kein Ton, Display ok:** BCLK/LRC/DIN vertauscht? Hat VIN am MAX98357A 5 V? Im Serial-Monitor (115200) sollte „läuft“ erscheinen.
-- **Aussetzer:** WLAN-Signal prüfen (Menü → Info, besser als −70 dBm). Einen Sender mit 128 kbit/s wählen. Die kleine Keramikantenne der SuperMini ist schwach: Router möglichst nah, Gehäuse nicht direkt an Metall stellen. Hilft das nicht, gibt es einen bekannten Umbau mit einem 31 mm langen Draht als Antenne.
+- **Aussetzer:** Unter Menü → Info den Puffer ansehen. Steht er dauerhaft niedrig, liefert das WLAN zu wenig. WLAN-Signal prüfen (Menü → Info, besser als −70 dBm). Einen Sender mit 128 kbit/s wählen. Die kleine Keramikantenne der SuperMini ist schwach: Router möglichst nah, Gehäuse nicht direkt an Metall stellen. Hilft das nicht, gibt es einen bekannten Umbau mit einem 31 mm langen Draht als Antenne.
 - **Display bleibt schwarz:** SDA/SCL vertauscht (GPIO 3 = SDA, GPIO 4 = SCL)? Sitzen die Dupont-Stecker fest? Manche Module haben die Adresse 0x3D. Dann im Sketch `u8g2.setI2CAddress(0x3D * 2);` vor `u8g2.begin()` einfügen.
 - **Wackelkontakt / Radio startet neu beim Berühren:** meist ein lockerer Dupont-Stecker, oft am GND-Y-Kabel. Stecker leicht zusammendrücken oder mit Heißkleber sichern.
 
@@ -219,7 +229,7 @@ Die Auflagen unter ESP (2 mm) und Verstärker (3 mm) liegen nur in der Mitte, di
 
 | Version | Änderungen |
 |---|---|
-| 1.6 | Neues kompaktes Gehäuse (102 × 67 × 44 mm) mit losen Tastenkappen, Lochgrill und Schraubsäulen fürs Display. Firmware unverändert (1.5). |
+| 1.6 | Neues kompaktes Gehäuse (102 × 67 × 44 mm) mit losen Tastenkappen, Lochgrill und Schraubsäulen fürs Display. Firmware: eigener Ringpuffer bis 128 KB mit Vorpuffern und stummem Nachpuffern bei Aussetzern, Füllstand in Display und Web-Oberfläche. |
 | 1.5 | Online-Updates aus dem Internet entfernt, Updates nur noch per WLAN aus der Arduino IDE oder per Web-Upload |
 | 1.4 | Update über WLAN direkt aus der Arduino IDE (Netzwerk-Port, Admin-Passwort) |
 | 1.3 | Signierte Online-Updates (in 1.5 wieder entfernt) |

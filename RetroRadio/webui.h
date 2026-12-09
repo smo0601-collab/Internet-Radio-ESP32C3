@@ -118,12 +118,12 @@ function post(u,b,m){fetch(u,{method:'POST',headers:{'Content-Type':'application
  .then(r=>r.text()).then(t=>$(m).textContent=t).catch(()=>$(m).textContent='Fehler')}
 function poll(){return fetch('/api/status').then(r=>r.json()).then(s=>{S=s;
  $('st').textContent=s.standby?'Standby':(s.idx+1)+'  '+s.name;
- $('ti').textContent=s.standby?'':({0:'Gestoppt',1:'Verbinde ...',2:s.title||'♪',3:'Sender nicht erreichbar'}[s.state]);
+ $('ti').textContent=s.standby?'':({0:'Gestoppt',1:'Verbinde ...',2:s.title||'♪',3:'Sender nicht erreichbar',4:'Puffere '+s.buf+' %'}[s.state]);
  $('pp').innerHTML=s.play?'&#9632;':'&#9654;';
  if(document.activeElement!==$('vol')){$('vol').value=s.vol;$('vv').textContent=s.vol}
  if(document.activeElement!==$('br'))$('br').value=s.bright;
  if(document.activeElement!==$('sl'))$('sl').value=s.sleep;
- $('info').textContent='WLAN '+s.ssid+' · '+s.rssi+' dBm · '+s.ip;
+ $('info').textContent='WLAN '+s.ssid+' · '+s.rssi+' dBm · '+s.ip+' · Puffer '+s.bufkb+' KB ('+s.buf+' %)';
  $('ver').textContent='RetroRadio v'+s.ver+' · freier Speicher '+Math.round(s.heap/1024)+' KB';
  document.querySelectorAll('#list li').forEach((li,i)=>li.className=i==s.idx?'on':'')})}
 function loadSt(){fetch('/api/stations').then(r=>r.text()).then(t=>{ST=t.split('\n').filter(l=>l.includes('\t')).map(l=>l.split('\t'));
