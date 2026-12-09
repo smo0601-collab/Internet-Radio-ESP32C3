@@ -69,6 +69,17 @@ MAX98357A: **GAIN** und **SD** nicht belegen (9 dB, Mono-Mix). Lautsprecher-Litz
 >
 > **Tasten prüfen:** Bei den meisten Modulen schalten K1–K4 nach GND. Das ist im Code voreingestellt (`KEY_ACTIVE_LOW 1`). Stimmen Richtung oder Reihenfolge nicht mit den aufgedruckten Symbolen überein, steck einfach die Kabel um oder ändere `KEY_PINS`. Hat dein Modul nur einen einzigen Tastenausgang (Widerstandsleiter), setze `KEYS_ANALOG 1` und steck ihn auf GPIO 1.
 
+## Fertige Firmware (ohne Arduino IDE)
+
+Jede Version wird auf GitHub automatisch kompiliert und unter [Releases](../../releases) bereitgestellt:
+
+| Datei | Wofür |
+|---|---|
+| `RetroRadio_<Version>_update.bin` | **Update:** Web-Oberfläche öffnen → *Firmware-Update* → Datei hochladen. Senderliste, WLAN und Einstellungen bleiben erhalten. |
+| `RetroRadio_<Version>_erstinstallation.bin` | **Neues Radio:** komplettes Image per USB-Kabel an Adresse `0x0` schreiben, z. B. im Browser mit dem [ESP Web-Flasher](https://espressif.github.io/esptool-js/) (Chrome oder Edge): *Connect* → Datei wählen, Adresse `0x0` → *Program*. |
+
+Gebaut wird mit ESP32-Core 3.3.12 und den aktuellen Bibliotheken ESP8266Audio und U8g2 (`.github/workflows/firmware.yml`). Den Text des Releases liefert `releases/<Version>/LIESMICH.md`. Für eine neue Version reicht es, `FW_VERSION` im Sketch zu erhöhen und zu pushen.
+
 ## Firmware aufspielen (Arduino IDE)
 
 1. Boardverwalter: **esp32** von Espressif (Version 3.x) installieren.
@@ -77,7 +88,7 @@ MAX98357A: **GAIN** und **SD** nicht belegen (9 dB, Mono-Mix). Lautsprecher-Litz
    - Board: **ESP32C3 Dev Module**
    - USB CDC On Boot: **Enabled**
    - CPU Frequency: **160 MHz**
-   - Partition Scheme: **Minimal SPIFFS (1.9MB APP with OTA/190KB SPIFFS)**. Das ist nötig für die Senderliste im Flash und für Updates über die Web-Oberfläche.
+   - Partition Scheme: **Minimal SPIFFS (1.9MB APP with OTA/128KB SPIFFS)**. Das ist nötig für die Senderliste im Flash und für Updates über die Web-Oberfläche.
 4. Den Ordner `RetroRadio/` aus diesem Repository verwenden und darin `RetroRadio.ino` öffnen. Die Datei `webui.h` muss im selben Ordner liegen. Beim Download als ZIP von GitHub heißt der äußere Ordner `Internet-Radio-ESP32C3-main`, der Sketch liegt darin in `RetroRadio/`. Falls das Hochladen nicht startet: **BOOT** gedrückt halten, kurz **RST** drücken, dann BOOT loslassen.
 
 Die bekannte Bibliothek *ESP32-audioI2S* funktioniert nicht auf dem ESP32-C3, weil er nur einen Kern hat. Deshalb verwendet der Code *ESP8266Audio* mit dem Helix-MP3-Decoder.

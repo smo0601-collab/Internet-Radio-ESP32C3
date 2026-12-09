@@ -11,7 +11,7 @@
   Board-Paket: "esp32" von Espressif (>= 3.0)
     Board: "ESP32C3 Dev Module"
     USB CDC On Boot: "Enabled"   (sonst keine Serial-Ausgabe über USB-C)
-    Partition Scheme: "Minimal SPIFFS (1.9MB APP with OTA/190KB SPIFFS)"
+    Partition Scheme: "Minimal SPIFFS (1.9MB APP with OTA/128KB SPIFFS)"
                       (nötig für Senderliste im Flash + Firmware-Update per Web)
     CPU Frequency: 160 MHz
 

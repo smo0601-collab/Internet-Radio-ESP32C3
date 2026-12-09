@@ -1,0 +1,99 @@
+# Kompiliert die RetroRadio-Firmware und legt das GitHub-Release an.
+#
+# Auslöser: jeder Push auf main, der Sketch, Gehäuse, Doku oder releases/ ändert,
+#           oder manueller Start (Actions -> "Firmware bauen" -> Run workflow).
+#
+# Ergebnis (Release "v<FW_VERSION>", Version aus RetroRadio/RetroRadio.ino):
+#   RetroRadio_<Version>_update.bin            Update über die Web-Oberfläche
+#   RetroRadio_<Version>_erstinstallation.bin  komplettes Image, per USB an 0x0
+#   RetroRadio_<Version>_komplett.zip          Projekt (Sketch, Gehäuse, Doku)
+#   RetroRadio_Gehaeuse.3mf, RetroRadio_Anleitung.pdf
+# Text des Releases: releases/<Version>/LIESMICH.md (falls vorhanden).
+# Gibt es das Release schon, werden nur die Dateien und der Text aktualisiert.
+name: Firmware bauen
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "RetroRadio/**"
+      - "gehaeuse/**"
+      - "docs/**"
+      - "releases/**"
+      - ".github/workflows/firmware.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  ESP32_CORE: "3.3.12"
+  FQBN: "esp32:esp32:esp32c3:CDCOnBoot=cdc,PartitionScheme=min_spiffs,CPUFreq=160"
+  ESP32_INDEX: "https://espressif.github.io/arduino-esp32/package_esp32_index.json"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version aus dem Sketch lesen
+        id: ver
+        run: |
+          VER=$(grep -oP '#define FW_VERSION "\K[^"]+' RetroRadio/RetroRadio.ino)
+          echo "Firmware-Version: $VER"
+          echo "ver=$VER" >> "$GITHUB_OUTPUT"
+
+      - uses: arduino/setup-arduino-cli@v2
+
+      - name: ESP32-Core und Bibliotheken installieren
+        run: |
+          arduino-cli core update-index --additional-urls "$ESP32_INDEX"
+          arduino-cli core install "esp32:esp32@${ESP32_CORE}" --additional-urls "$ESP32_INDEX"
+          arduino-cli lib update-index
+          arduino-cli lib install "ESP8266Audio" "U8g2"
+          arduino-cli lib list
+
+      - name: Kompilieren
+        run: |
+          arduino-cli compile -b "$FQBN" --additional-urls "$ESP32_INDEX" \
+            --warnings default --output-dir build RetroRadio
+          ls -la build
+
+      - name: Dateien zusammenstellen
+        env:
+          VER: ${{ steps.ver.outputs.ver }}
+        run: |
+          mkdir -p dist
+          cp build/RetroRadio.ino.bin        "dist/RetroRadio_${VER}_update.bin"
+          cp build/RetroRadio.ino.merged.bin "dist/RetroRadio_${VER}_erstinstallation.bin"
+          cp gehaeuse/RetroRadio_Gehaeuse.3mf dist/
+          cp docs/RetroRadio_Anleitung.pdf    dist/
+          git archive --format=zip --prefix="RetroRadio_${VER}/" -o "dist/RetroRadio_${VER}_komplett.zip" HEAD
+          ls -la dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RetroRadio_${{ steps.ver.outputs.ver }}
+          path: dist/*
+
+      - name: Release anlegen oder aktualisieren
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VER: ${{ steps.ver.outputs.ver }}
+        run: |
+          TAG="v${VER}"
+          NOTES="releases/${VER}/LIESMICH.md"
+          if [ ! -f "$NOTES" ]; then
+            NOTES=/tmp/notes.md
+            printf 'Firmware %s für das RetroRadio (ESP32-C3 SuperMini).\n\n- `RetroRadio_%s_update.bin`: Update über die Web-Oberfläche (Firmware-Update)\n- `RetroRadio_%s_erstinstallation.bin`: komplettes Image, per USB an `0x0`\n' "$VER" "$VER" "$VER" > "$NOTES"
+          fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "$TAG: Release vorhanden, Dateien werden aktualisiert"
+            gh release upload "$TAG" dist/* --clobber
+            gh release edit "$TAG" --notes-file "$NOTES"
+          else
+            echo "$TAG: neues Release"
+            gh release create "$TAG" dist/* --target "$GITHUB_SHA" \
+              --title "RetroRadio ${VER}" --notes-file "$NOTES" --latest
+          fi
