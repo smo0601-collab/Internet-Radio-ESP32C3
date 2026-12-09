@@ -175,11 +175,12 @@ Ohne Arduino IDE geht es auch über die **Web-Oberfläche**: in der IDE *Sketch 
 
 ![Gehäuse-Ansichten](docs/Gehaeuse_Ansichten.png)
 
-Außenmaß **102 × 67 × 44 mm** (B × H × T) plus 2 mm Füße. Das ist rund 40 % weniger Volumen als das erste Gehäuse.
-- **Lautsprecher:** liegt waagerecht unten hinter dem gelochten Grill. Die Kalotte sitzt mittig hinter dem Lochfeld.
-- **Display-Modul:** sitzt darüber rechts auf 4 Schraubsäulen.
-- **Platinen:** ESP32 und Verstärker stecken unten hinten in Schiebehalterungen.
-- **Dupont-Kabel:** Über ihnen ist rund 30 mm Platz für senkrecht aufgesteckte Dupont-Stecker. Hinter der Stiftleiste des Displays (Oberkante) ist Platz für dessen Stecker.
+Gehäuse-Version 3. Außenmaß **102 × 67 × 46 mm** (B × H × T) plus 2 mm Füße.
+- **Lautsprecher (70 × 30 × 17 mm):** liegt waagerecht unten links hinter dem Schlitzgrill.
+- **Display-Modul:** sitzt rechts oben auf 4 Schraubsäulen.
+- **ESP32-C3 SuperMini:** für **nach unten eingelötete Stiftleisten** mit aufgesteckten Dupont-Buchsen. Er steht hochkant an der rechten Wand, Bauteilseite und USB-C zur Wand. Die Stifte zeigen waagerecht ins Gehäuse, davor sind rund 23 mm Platz für Dupont-Buchse und Kabelbogen. USB-C kommt hinten rechts unten heraus.
+- **MAX98357A:** hängt waagerecht in zwei Schienen unter dem Deckel, oben links hinter dem Grill. Darunter und darüber sind je rund 22 mm Platz. Es spielt also keine Rolle, ob die Stiftleiste nach unten oder nach oben eingelötet ist.
+- **Dupont am Display:** Hinter der Stiftleiste an der Oberkante ist Platz für die Stecker.
 
 ### Dateien (`gehaeuse/`)
 
@@ -190,7 +191,7 @@ Außenmaß **102 × 67 × 44 mm** (B × H × T) plus 2 mm Füße. Das ist rund 4
 ### Drucken
 
 PLA oder PETG, 0,2 mm Schichthöhe (Tastenkappen besser 0,12 mm), 3 Wandlinien, 15 % Infill, **keine Stützen**.
-- **Schale:** mit der Front auf dem Druckbett. Rundungen, Fasen und Schraubdome sind so geformt, dass nichts überhängt.
+- **Schale:** mit der Front auf dem Druckbett. Die Front ist durchgehend glatt: Der Grill besteht aus durchgehenden senkrechten Schlitzen, das Display-Fenster hat gerade Wände mit nur 0,8 mm Fase. Es gibt keine vertieften Flächen, die in der Luft hängen würden. Zierlinien und Schriftzug sind nur schmale, 0,4 mm tiefe Rillen. Alle Halter im Inneren laufen in Druckrichtung und beginnen mit 45°-Schrägen. Schraubdome, Schienen und Leisten drucken deshalb ohne Stützen.
 - **Rückwand:** mit der Außenseite nach unten.
 - **Tastenkappen:** mit dem Kopf nach unten. Die Symbole ▲ ▼ OK ≡ sind in den Kopf graviert.
 
@@ -212,10 +213,10 @@ Die 4 Kappen stecken von innen in der Frontwand. Ein Kragen hält sie hinter der
 |---|---|---|
 | **Display-Modul** | 4 Schraubsäulen | Erst die 4 Tastenkappen von innen in die Löcher stecken, dann das Modul darauflegen und mit **4 × M2 × 6** festschrauben. Schrauben nur handfest anziehen. |
 | **Lautsprecher** | Rahmen mit Klemmrippen | Von hinten in den Rahmen hinter dem Grill drücken, mit etwas Heißkleber sichern. |
-| **ESP32-C3** | Schiebeführung am Boden, 2 Krallen vorn, Niederhalter an der Rückwand | Mit den Pins nach oben von hinten einschieben, bis die Vorderkante unter die Krallen rutscht. Die Rückwand drückt beim Zuschrauben auf die USB-Buchse. |
-| **MAX98357A** | Schiebeschienen mit Lippen | Von hinten einschieben, **Schraubklemme vorn** Richtung Lautsprecher. |
+| **ESP32-C3** | Leisten unter und über der Platine an der rechten Wand, Tasche vorn, Gabel an der Rückwand | Dupont-Buchsen vorher aufstecken. Platine hochkant, **USB-C zur Wand und nach hinten**, von hinten zwischen die Leisten schieben, bis die Vorderkante in der Tasche sitzt. Beim Zuschrauben greift die Gabel der Rückwand um das hintere Ende. |
+| **MAX98357A** | 2 Schienen unter dem Deckel mit Anschlag vorn | Von hinten einschieben, **Schraubklemme vorn**, Stiftleiste hinten. Die Schienenlippen enden 4,5 mm vor dem hinteren Ende, dort ist Platz für die Stiftleiste. |
 
-Die Auflagen unter ESP (2 mm) und Verstärker (3 mm) liegen nur in der Mitte, die Lötstummel der Stiftleisten stoßen also nicht an. Stummel, die länger als 1,5 mm (ESP) bzw. 2,5 mm (Verstärker) sind, kürzt du.
+Die Lippen fassen nur 0,8 mm über die Platinenkanten, die Lötstummel der Stiftleisten bleiben frei. Stummel auf der Bauteilseite des ESP dürfen bis 2 mm lang sein.
 
 ## Zusammenbau
 
@@ -223,8 +224,8 @@ Die Auflagen unter ESP (2 mm) und Verstärker (3 mm) liegen nur in der Mitte, di
 2. Lautsprecher in den Rahmen hinter dem Grill drücken und mit etwas Heißkleber sichern.
 3. Schale mit der Front nach unten hinlegen. Die 4 Tastenkappen von innen in ihre Löcher stecken: ▲ oben, dann ▼, OK und ≡ unten.
 4. Display-Modul auf die Säulen legen, Display zum Fenster, Stiftleiste oben. Mit 4 × M2 × 6 festschrauben und prüfen, ob jede Kappe sauber klickt.
-5. Verstärker und ESP von hinten in ihre Halter schieben und die Dupont-Kabel aufstecken.
-6. Rückwand aufsetzen und mit 4 × M3 × 8 festschrauben. Die USB-C-Buchse muss mittig im Ausschnitt sitzen.
+5. Dupont-Kabel auf ESP und Verstärker stecken. Dann beide von hinten in ihre Halter schieben: den ESP hochkant an der rechten Wand, den Verstärker oben links in die Schienen.
+6. Rückwand aufsetzen und mit 4 × M3 × 8 festschrauben. Die USB-C-Buchse sitzt hochkant im Ausschnitt unten rechts (von hinten gesehen links).
 
 ## Diagnose
 
