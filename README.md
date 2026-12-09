@@ -4,7 +4,7 @@
 
 Ein kleines Internetradio im Stil der 50er-Jahre mit ESP32-C3 SuperMini, 0,96"-OLED mit 4 Tasten, MAX98357A-Verstärker und 3-W-Lautsprecher. Das kompakte Gehäuse (102 × 67 × 44 mm) ist komplett 3D-druckbar. Bedient wird es am Gerät über 4 Tasten oder im Browser.
 
-**Version 1.6** · [Anleitung als PDF](docs/RetroRadio_Anleitung.pdf) · [Releases](../../releases)
+**Version 1.6.1** · [Anleitung als PDF](docs/RetroRadio_Anleitung.pdf) · [Releases](../../releases)
 
 ## Funktionen
 
@@ -240,6 +240,7 @@ Die Auflagen unter ESP (2 mm) und Verstärker (3 mm) liegen nur in der Mitte, di
 
 | Version | Änderungen |
 |---|---|
+| 1.6.1 | Fehlerbehebung: Sender blieben nach dem Start auf „Gestoppt“ (Vorpuffern brach den angeforderten Sender ab). |
 | 1.6 | Neues kompaktes Gehäuse (102 × 67 × 44 mm) mit losen Tastenkappen, Lochgrill und Schraubsäulen fürs Display. Firmware: eigener Ringpuffer bis 128 KB mit Vorpuffern und stummem Nachpuffern bei Aussetzern, Füllstand in Display und Web-Oberfläche. |
 | 1.5 | Online-Updates aus dem Internet entfernt, Updates nur noch per WLAN aus der Arduino IDE oder per Web-Upload |
 | 1.4 | Update über WLAN direkt aus der Arduino IDE (Netzwerk-Port, Admin-Passwort) |

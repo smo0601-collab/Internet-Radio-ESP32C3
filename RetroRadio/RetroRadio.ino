@@ -59,7 +59,7 @@
 #include "AudioGeneratorMP3a.h"   // Helix-MP3-Decoder (schneller als libmad)
 #include "AudioOutputI2S.h"
 
-#define FW_VERSION "1.6"
+#define FW_VERSION "1.6.1"
 
 // =========================== PINBELEGUNG ===================================
 // Optimiert für Dupont-Steckkabel am ESP32-C3 SuperMini (Stiftleisten nach oben):
@@ -310,7 +310,7 @@ static void setTitle(const char *t) {
   // Leerzeichen am Rand entfernen
   size_t l = strlen(streamTitle);
   while (l && streamTitle[l - 1] == ' ') streamTitle[--l] = 0;
-  titleVersion++;
+  titleVersion = titleVersion + 1;
   xSemaphoreGive(titleMutex);
 }
 
@@ -388,13 +388,16 @@ static void audioTask(void *) {
     AudioCmd c;
     int  playReq = -2;                         // -2 = nichts, -1 = stopp
     TickType_t wait = aMp3->isRunning() ? 0 : pdMS_TO_TICKS(50);
-    audioReqPending = false;
     while (xQueueReceive(audioQ, &c, wait) == pdTRUE) {
       wait = 0;
       if (c.type == CMD_VOL)  aOut->SetGain(volToGain(c.arg));
       if (c.type == CMD_PLAY) playReq = c.arg;
       if (c.type == CMD_STOP) playReq = -1;
     }
+    // Erst NACH dem Abholen zurücksetzen: sonst bricht das Vorpuffern den
+    // gerade angeforderten Sender sofort wieder ab (Fehler in 1.6).
+    // Liegt inzwischen schon ein neuer Wunsch in der Warteschlange, bleibt das Flag stehen.
+    audioReqPending = uxQueueMessagesWaiting(audioQ) > 0;
     if (playReq == -1) {
       wantStation = -1;
       closeStream();
