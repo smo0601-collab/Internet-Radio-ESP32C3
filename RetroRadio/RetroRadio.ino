@@ -63,7 +63,7 @@
 #include <ArduinoOTA.h>
 #include <LittleFS.h>
 #include <vector>
-#define FW_VERSION "1.9.3"
+#define FW_VERSION "1.9.4"
 #include "webui.h"
 
 #include "AudioFileSourceICYStream.h"
@@ -101,9 +101,9 @@
 
 // Reihenfolge der Funktionen: ^ (oben), v, # = OK, * = MENÜ (unten).
 // Intern heißen ^/v K_LEFT/K_RIGHT (= hoch/runter in Listen).
-// Am Radio gemessen (Taste von oben -> GPIO): 1. -> 20, 2. -> 10, 3. -> 1, 4. -> 0.
+// Am Radio gemessen (Taste von oben -> GPIO): 1. -> 20, 2. -> 10, 3. -> 0, 4. -> 1.
 // Ist die Reihenfolge bei einem anderen Modul vertauscht, nur diese Zeile anpassen.
-const uint8_t KEY_PINS[4] = { 20, 10, 1, 0 };   // ^, v, OK, MENÜ
+const uint8_t KEY_PINS[4] = { 20, 10, 0, 1 };   // ^, v, OK, MENÜ
 #define KEY_ACTIVE_LOW 1   // 1 = Taste zieht nach GND (Standard)
 
 // Nur für KEYS_ANALOG 1:

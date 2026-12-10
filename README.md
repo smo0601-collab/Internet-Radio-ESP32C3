@@ -4,7 +4,7 @@
 
 Ein kleines Internetradio im Stil der 50er-Jahre mit ESP32-C3 SuperMini, 0,96"-OLED mit 4 Tasten, MAX98357A-Verstärker und 3-W-Lautsprecher. Das kompakte Gehäuse (102 × 67 × 44 mm) ist komplett 3D-druckbar. Bedient wird es am Gerät über 4 Tasten oder im Browser.
 
-**Version 1.9.3** · [Anleitung als PDF](docs/RetroRadio_Anleitung.pdf) · [Releases](../../releases)
+**Version 1.9.4** · [Anleitung als PDF](docs/RetroRadio_Anleitung.pdf) · [Releases](../../releases)
 
 ## Funktionen
 
@@ -68,7 +68,7 @@ MAX98357A: **GAIN** und **SD** nicht belegen (9 dB, Mono-Mix). Lautsprecher-Litz
 > - Die Stecker sitzen auf den dünnen SuperMini-Pins manchmal locker. Ein Tropfen Heißkleber über der Steckerreihe verhindert, dass sie beim Schließen abrutschen. Er lässt sich später wieder abziehen.
 > - Über dem SuperMini und dem Verstärker sind rund 30 mm frei, das reicht für senkrecht aufgesteckte Dupont-Stecker.
 >
-> **Tasten prüfen:** Bei den meisten Modulen schalten K1–K4 nach GND. Das ist im Code voreingestellt (`KEY_ACTIVE_LOW 1`). Beim verwendeten Modul liegt die oberste Taste auf GPIO 20, dann folgen GPIO 10, GPIO 1 und unten GPIO 0. Die Firmware ordnet deshalb zu: `KEY_PINS = { 20, 10, 1, 0 }` für ▲, ▼, OK, ≡. Stimmt die Reihenfolge bei deinem Modul nicht, ändere nur diese Zeile oder steck die Kabel um. Hat dein Modul nur einen einzigen Tastenausgang (Widerstandsleiter), setze `KEYS_ANALOG 1` und steck ihn auf GPIO 1.
+> **Tasten prüfen:** Bei den meisten Modulen schalten K1–K4 nach GND. Das ist im Code voreingestellt (`KEY_ACTIVE_LOW 1`). Beim verwendeten Modul liegt die oberste Taste auf GPIO 20, dann folgen GPIO 10, GPIO 0 und unten GPIO 1. Die Firmware ordnet deshalb zu: `KEY_PINS = { 20, 10, 0, 1 }` für ▲, ▼, OK, ≡. Stimmt die Reihenfolge bei deinem Modul nicht, ändere nur diese Zeile oder steck die Kabel um. Hat dein Modul nur einen einzigen Tastenausgang (Widerstandsleiter), setze `KEYS_ANALOG 1` und steck ihn auf GPIO 1.
 
 ## Fertige Firmware (ohne Arduino IDE)
 
@@ -289,6 +289,7 @@ Bleibt ein Firmware-Update 30 Sekunden lang ohne neue Daten stehen, startet das 
 
 | Version | Änderungen |
 |---|---|
+| 1.9.4 | Untere zwei Tasten getauscht: OK (3. Taste) wechselt den Sender, ≡ (unten) öffnet das Menü |
 | 1.9.3 | Tasten-Reihenfolge korrigiert: von oben ▲ lauter, ▼ leiser, OK, ≡ Menü (vorher Menü, OK, lauter, leiser) |
 | 1.9.2 | Diagnose liest den Speicherabzug des letzten Absturzes aus (Task, Adresse, Ursache, Stapel). Jedes Release enthält die `…_debug.elf` zum Zuordnen der Adressen. |
 | 1.9.1 | Anzeigen: Große Uhr, Zeichenregen und Snake entfernt, dafür Oszilloskop (echte Wellenform) und Welle (Sinuskurven, folgen der Musik) |
