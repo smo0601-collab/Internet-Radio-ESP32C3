@@ -63,7 +63,7 @@
 #include <ArduinoOTA.h>
 #include <LittleFS.h>
 #include <vector>
-#define FW_VERSION "1.9.2"
+#define FW_VERSION "1.9.3"
 #include "webui.h"
 
 #include "AudioFileSourceICYStream.h"
@@ -99,9 +99,11 @@
 //               (manche OLED-Tastenmodule haben nur einen "KEY"/"AD"-Ausgang)
 #define KEYS_ANALOG    0
 
-// Reihenfolge: ^ (K1, oben), v (K2), # = OK (K3), * = MENÜ (K4, unten)
+// Reihenfolge der Funktionen: ^ (oben), v, # = OK, * = MENÜ (unten).
 // Intern heißen ^/v K_LEFT/K_RIGHT (= hoch/runter in Listen).
-const uint8_t KEY_PINS[4] = { 1, 0, 10, 20 };
+// Am Radio gemessen (Taste von oben -> GPIO): 1. -> 20, 2. -> 10, 3. -> 1, 4. -> 0.
+// Ist die Reihenfolge bei einem anderen Modul vertauscht, nur diese Zeile anpassen.
+const uint8_t KEY_PINS[4] = { 20, 10, 1, 0 };   // ^, v, OK, MENÜ
 #define KEY_ACTIVE_LOW 1   // 1 = Taste zieht nach GND (Standard)
 
 // Nur für KEYS_ANALOG 1:
