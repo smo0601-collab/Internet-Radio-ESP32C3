@@ -63,7 +63,7 @@
 #include <ArduinoOTA.h>
 #include <LittleFS.h>
 #include <vector>
-#define FW_VERSION "1.10.1"
+#define FW_VERSION "1.10.2"
 #include "webui.h"
 
 #include "AudioFileSourceICYStream.h"
@@ -562,25 +562,44 @@ public:
 
   bool SetRate(int hz) override { rate = hz; eqDirty = true; return AudioOutputI2S::SetRate(hz); }
 
-  // Den I2S-Kanal beim Senderwechsel NICHT abbauen: Die Bibliothek gibt sonst bei jedem Wechsel
-  // Kanal und ~18 KB DMA-Puffer frei und legt sie neu an. Bei knappem Speicher schlägt das fehl
-  // und endet in einem assert (Absturz in 1.9.x, Speicherabzug: i2s_register_channel).
+  // Den I2S-Kanal beim Senderwechsel nicht LÖSCHEN, nur anhalten: Die Bibliothek gibt sonst bei
+  // jedem Wechsel Kanal und ~18 KB DMA-Puffer frei und legt sie neu an. Bei knappem Speicher schlägt
+  // das fehl und endet in einem assert (Speicherabzug 1.9.3: i2s_register_channel).
+  // Ablauf sonst wie in der Bibliothek: Stopp = Kanal aus (Stille), Start = mit Nullen vorfüllen,
+  // Takt auf die aktuelle Abtastrate stellen, Kanal ein.
+  bool chExists = false;
   bool begin() override {
-    if (i2sOn) return true;                            // läuft schon -> nichts neu anlegen
-    return AudioOutputI2S::begin();
+    if (!chExists) {
+      bool ok = AudioOutputI2S::begin();
+      chExists = ok;
+      return ok;
+    }
+    if (i2sOn) return true;
+    i2s_std_clk_config_t clk = I2S_STD_CLK_DEFAULT_CONFIG((uint32_t)hertz);
+    i2s_channel_reconfig_std_clock(_tx_handle, &clk);
+    int16_t a[2] = { 0, 0 };
+    size_t w = 0;
+    do { w = 0; i2s_channel_preload_data(_tx_handle, a, sizeof(a), &w); } while (w);
+    i2sOn = (i2s_channel_enable(_tx_handle) == ESP_OK);
+    return i2sOn;
   }
   bool stop() override {
     if (!i2sOn) return false;
-    // Stille in alle DMA-Puffer schreiben, sonst wiederholt der DMA den letzten Ton
-    static const int16_t z[128] = { 0 };
-    size_t w = 0, total = 0, need = (size_t)_buffers * _bufferWords * 4 + sizeof(z);
-    while (total < need && i2s_channel_write(_tx_handle, z, sizeof(z), &w, 50) == ESP_OK && w) total += w;
+    i2s_channel_disable(_tx_handle);
+    i2sOn = false;
     pending = false;
     for (int i = 0; i < 3; i++) bq[i].x1 = bq[i].x2 = bq[i].y1 = bq[i].y2 = 0;
     return true;
   }
   // wirklich abbauen (nur vor einem Firmware-Update, damit das WLAN den Speicher bekommt)
-  void shutdown() { AudioOutputI2S::stop(); pending = false; }
+  void shutdown() {
+    if (!chExists) return;
+    if (!i2sOn) i2s_channel_enable(_tx_handle);       // Bibliothek erwartet einen laufenden Kanal
+    i2sOn = true;
+    AudioOutputI2S::stop();
+    chExists = false;
+    pending = false;
+  }
 
   void updateEq() {
     eqDirty = false;
@@ -2337,7 +2356,10 @@ void setup() {
   eqDirty = true;
   schedOn    = min<uint16_t>(prefs.getUShort("schOn", 7 * 60), 1439);
   schedOff   = min<uint16_t>(prefs.getUShort("schOff", 22 * 60), 1439);
-  configTzTime(TZ_INFO, "pool.ntp.org", "time.google.com", "fritz.box");
+  // Zeitserver als IP-Adresse: so braucht SNTP keine Namensauflösung. Gleichzeitige DNS-Abfragen von
+  // SNTP und Stream-Verbindung führten beim Start zu einem assert in lwIP (Speicherabzug 1.10.1).
+  // 162.159.200.123 / .1 = time.cloudflare.com, 216.239.35.0 = time.google.com (Anycast)
+  configTzTime(TZ_INFO, "162.159.200.123", "216.239.35.0", "162.159.200.1");
   u8g2.setContrast(contrast);
 
   // Startbild
