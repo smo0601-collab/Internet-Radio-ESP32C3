@@ -34,6 +34,9 @@ pre.diag{background:#2a1d12;color:#f4ead2;padding:8px;border-radius:6px;font:11p
 a{color:var(--wood2)}
 .dsp label{display:flex;gap:10px;align-items:flex-start;margin:0;padding:9px 4px;border-bottom:1px dashed #cdbb93;font-size:1em;cursor:pointer}
 .dsp input{width:auto;margin-top:4px}.dsp b{display:block}.dsp span{font-size:.8em;opacity:.75}
+.eqr{display:flex;align-items:center;gap:8px;margin-top:4px}.eqr span{width:62px;font-size:.85em}.eqr b{width:52px;text-align:right;font-size:.85em;white-space:nowrap}
+.eqr input{flex:1;margin:0}
+details.kl summary{cursor:pointer;margin-top:8px;font-size:.9em}
 )CSS";
 
 // ---------------------------------------------------------------------------
@@ -83,7 +86,13 @@ const char MAIN_HTML[] = R"HTML(<!DOCTYPE html><html lang="de"><head><meta chars
 <button onclick="cmd('prev')">&#9664;&#9664;</button><button id="pp" onclick="cmd(S.play?'stop':'play')">&#9654;</button>
 <button onclick="cmd('next')">&#9654;&#9654;</button></div>
 <label>Lautst&auml;rke <span id="vv"></span></label>
-<input type="range" id="vol" min="0" max="20" oninput="vv.textContent=this.value" onchange="cmd('vol','&v='+this.value)"></div>
+<input type="range" id="vol" min="0" max="20" oninput="vv.textContent=this.value" onchange="cmd('vol','&v='+this.value)">
+<details class="kl" id="kl"><summary>Klang: Bass &middot; Mitten &middot; H&ouml;hen</summary>
+<div class="eqr"><span>Bass</span><input type="range" id="eq0" min="-10" max="10" oninput="eqv(0)" onchange="eqs()"><b id="ev0"></b></div>
+<div class="eqr"><span>Mitten</span><input type="range" id="eq1" min="-10" max="10" oninput="eqv(1)" onchange="eqs()"><b id="ev1"></b></div>
+<div class="eqr"><span>H&ouml;hen</span><input type="range" id="eq2" min="-10" max="10" oninput="eqv(2)" onchange="eqs()"><b id="ev2"></b></div>
+<button class="alt" style="margin-top:8px" onclick="for(let i=0;i<3;i++){$('eq'+i).value=0;eqv(i)}eqs()">Klang zur&uuml;cksetzen</button>
+</details></div>
 
 <div class="tabs" id="tabs"><button data-t="radio">Sender</button><button data-t="edit">Liste</button><button data-t="disp">Anzeige</button><button data-t="set">Zeiten</button><button data-t="sys">System</button><button data-t="diag">Diagnose</button></div>
 
@@ -153,6 +162,7 @@ function poll(){return fetch('/api/status').then(r=>r.json()).then(s=>{S=s;
  $('pp').innerHTML=s.play?'&#9632;':'&#9654;';
  if(document.activeElement!==$('vol')){$('vol').value=s.vol;$('vv').textContent=s.vol}
  if(document.activeElement!==$('sl'))$('sl').value=s.sleep;
+ if(s.eq)for(let i=0;i<3;i++)if(document.activeElement!==$('eq'+i)){$('eq'+i).value=s.eq[i];eqv(i)}
  if(!schedInit){schedInit=1;drawDsp();$('sm0').value=s.sch;$('son').value=s.son;$('soff').value=s.soff}
  $('clk').textContent=s.time?'Jetzt: '+s.time+' Uhr.':'Uhrzeit noch nicht verfügbar.';
  $('info').textContent='WLAN '+s.ssid+' · '+s.rssi+' dBm · '+s.ip+' · Puffer '+s.bufkb+' KB ('+s.buf+' %)';
@@ -180,6 +190,8 @@ const DSP=[['Klassisch','Sendername, Titel als Lauftext und Senderskala'],['VU-M
  ['Equalizer','16 Pegelbalken mit Spitzenwert-Anzeige'],['Oszilloskop','Die echte Wellenform der Musik, live'],
  ['Welle','Drei Sinuskurven, Höhe und Tempo folgen der Musik']];
 function drawDsp(){$('dsp').innerHTML=DSP.map((d,i)=>'<label><input type="radio" name="ds" value="'+i+'"'+(S.disp==i?' checked':'')+' onchange="cmd(\'disp\',\'&s='+i+'\')"><div><b>'+d[0]+'</b><span>'+d[1]+'</span></div></label>').join('')}
+function eqv(i){let v=+$('eq'+i).value;$('ev'+i).textContent=(v>0?'+':'')+v+' dB'}
+function eqs(){cmd('eq','&b='+$('eq0').value+'&m='+$('eq1').value+'&t='+$('eq2').value)}
 function diag(){fetch('/api/diag').then(r=>r.text()).then(t=>$('dg').textContent=t).catch(()=>{})}
 function showLog(c){fetch('/api/log'+(c?'?crash=1':'')).then(r=>r.text()).then(t=>{let l=$('lg');l.style.display='block';l.textContent=t;l.scrollTop=l.scrollHeight})}
 tab(location.hash.slice(1)||'radio');loadSt();setInterval(poll,2500);setInterval(()=>{if(T=='diag')diag()},5000);

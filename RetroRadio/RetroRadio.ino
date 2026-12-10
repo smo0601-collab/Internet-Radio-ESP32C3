@@ -63,7 +63,7 @@
 #include <ArduinoOTA.h>
 #include <LittleFS.h>
 #include <vector>
-#define FW_VERSION "1.9.4"
+#define FW_VERSION "1.10.0"
 #include "webui.h"
 
 #include "AudioFileSourceICYStream.h"
@@ -213,6 +213,10 @@ struct KeyEvent { Key key; KeyEvt ev; };
 int  curStation = 0;
 int  volume     = VOL_DEFAULT;
 int  contrast   = 200;
+// Klang: Bass / Mitten / Höhen in dB (-10 ... +10)
+#define EQ_MAX 10
+int8_t   eqGain[3] = { 0, 0, 0 };
+volatile bool eqDirty = true;      // Audio-Task berechnet die Filter neu
 // An-/Auszeit (Uhrzeit per NTP, Zeitzone Deutschland)
 #define TZ_INFO  "CET-1CEST,M3.5.0,M10.5.0/3"
 uint8_t  schedMode = 0;             // 0 = aus, 1 = nur Display, 2 = Radio in Standby
@@ -508,19 +512,93 @@ void diagSummary() {
 // ===========================================================================
 // I2S-Ausgabe, die nebenbei den Spitzenpegel misst (für VU-Meter und Equalizer)
 // und jeden 3. Abtastwert für das Oszilloskop aufhebt
+// und den 3-Band-Klangregler rechnet (Bass-Kuhschwanz 200 Hz, Mitten-Glocke 1 kHz, Höhen-Kuhschwanz 4 kHz).
+// Der ESP32-C3 hat keine Gleitkomma-Einheit: Filter in Festkomma (Koeffizienten Q28, Zustände Q8,
+// 64-bit-Akkumulator). Gerechnet wird in Mono (der MAX98357A gibt ohnehin (L+R)/2 aus).
+struct Biquad {
+  int32_t b0 = 1 << 28, b1 = 0, b2 = 0, a1 = 0, a2 = 0;
+  int32_t x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+  inline int32_t run(int32_t x) {
+    int64_t acc = (int64_t)b0 * x + (int64_t)b1 * x1 + (int64_t)b2 * x2 - (int64_t)a1 * y1 - (int64_t)a2 * y2;
+    int32_t y = (int32_t)(acc >> 28);
+    x2 = x1; x1 = x; y2 = y1; y1 = y;
+    return y;
+  }
+  // type 0 = Tiefen-Kuhschwanz, 1 = Glocke, 2 = Höhen-Kuhschwanz (RBJ Audio-EQ-Cookbook)
+  void design(int type, float f0, float db, float fs) {
+    float A = powf(10.0f, db / 40.0f), w = 2.0f * PI * f0 / fs, c = cosf(w), sn = sinf(w);
+    float B0, B1, B2, A0, A1, A2;
+    if (type == 1) {
+      float al = sn / (2.0f * 0.8f);
+      B0 = 1 + al * A; B1 = -2 * c; B2 = 1 - al * A; A0 = 1 + al / A; A1 = -2 * c; A2 = 1 - al / A;
+    } else {
+      float al = sn / 2.0f * sqrtf(2.0f), sa = 2.0f * sqrtf(A) * al;
+      if (type == 0) {
+        B0 = A * ((A + 1) - (A - 1) * c + sa); B1 = 2 * A * ((A - 1) - (A + 1) * c); B2 = A * ((A + 1) - (A - 1) * c - sa);
+        A0 = (A + 1) + (A - 1) * c + sa;       A1 = -2 * ((A - 1) + (A + 1) * c);    A2 = (A + 1) + (A - 1) * c - sa;
+      } else {
+        B0 = A * ((A + 1) + (A - 1) * c + sa); B1 = -2 * A * ((A - 1) + (A + 1) * c); B2 = A * ((A + 1) + (A - 1) * c - sa);
+        A0 = (A + 1) - (A - 1) * c + sa;       A1 = 2 * ((A - 1) - (A + 1) * c);      A2 = (A + 1) - (A - 1) * c - sa;
+      }
+    }
+    const float Q = 268435456.0f;   // 2^28
+    b0 = (int32_t)lrintf(B0 / A0 * Q); b1 = (int32_t)lrintf(B1 / A0 * Q); b2 = (int32_t)lrintf(B2 / A0 * Q);
+    a1 = (int32_t)lrintf(A1 / A0 * Q); a2 = (int32_t)lrintf(A2 / A0 * Q);
+  }
+};
+
 class LevelI2S : public AudioOutputI2S {
 public:
   volatile int32_t peak = 0;
   int8_t   wave[256];
   volatile uint8_t wpos = 0;
   uint8_t  dec = 0;
+  int      rate = 44100;
+  bool     eqOn = false;
+  int32_t  pre = 256;               // Vorverstärkung Q8 (Reserve bei Anhebungen)
+  Biquad   bq[3];
+  bool     pending = false;         // verarbeiteter Wert wartet noch auf Platz im DMA-Puffer
+  int16_t  out[2];
+
+  bool SetRate(int hz) override { rate = hz; eqDirty = true; return AudioOutputI2S::SetRate(hz); }
+
+  void updateEq() {
+    eqDirty = false;
+    eqOn = eqGain[0] || eqGain[1] || eqGain[2];
+    int mx = max(0, (int)max(eqGain[0], max(eqGain[1], eqGain[2])));
+    pre = (int32_t)lrintf(256.0f * powf(10.0f, -mx * 0.5f / 20.0f));   // halbe Anhebung als Reserve
+    const float F[3] = { 200.0f, 1000.0f, 4000.0f };
+    for (int i = 0; i < 3; i++) {
+      Biquad n;
+      n.design(i, F[i], eqGain[i], (float)rate);
+      n.x1 = bq[i].x1; n.x2 = bq[i].x2; n.y1 = bq[i].y1; n.y2 = bq[i].y2;   // ohne Knacken weiter
+      bq[i] = n;
+    }
+  }
+
   bool ConsumeSample(int16_t s[2]) override {
-    int32_t a = s[0] < 0 ? -(int32_t)s[0] : s[0];
-    int32_t b = s[1] < 0 ? -(int32_t)s[1] : s[1];
-    if (b > a) a = b;
-    if (a > peak) peak = a;
-    bool ok = AudioOutputI2S::ConsumeSample(s);
-    if (ok && ++dec >= 3) { dec = 0; wave[wpos++] = (int8_t)((((int32_t)s[0] + s[1]) / 2) >> 8); }
+    if (!pending) {                                      // jeden Abtastwert nur einmal filtern
+      int32_t a = s[0] < 0 ? -(int32_t)s[0] : s[0];
+      int32_t b = s[1] < 0 ? -(int32_t)s[1] : s[1];
+      if (b > a) a = b;
+      if (a > peak) peak = a;
+      if (eqDirty) updateEq();
+      if (eqOn) {
+        int32_t m = (((int32_t)s[0] + s[1]) * pre) >> 1;     // Mono, Q8
+        for (int i = 0; i < 3; i++) m = bq[i].run(m);
+        m >>= 8;
+        if (m > 32767) m = 32767; else if (m < -32768) m = -32768;
+        out[0] = out[1] = (int16_t)m;
+      } else {
+        out[0] = s[0]; out[1] = s[1];
+      }
+      pending = true;
+    }
+    bool ok = AudioOutputI2S::ConsumeSample(out);
+    if (ok) {
+      pending = false;
+      if (++dec >= 3) { dec = 0; wave[wpos++] = (int8_t)((((int32_t)out[0] + out[1]) / 2) >> 8); }
+    }
     return ok;
   }
 };
@@ -895,7 +973,8 @@ static bool pollKeys(KeyEvent &e) {
 //                                ANZEIGE / UI
 // ===========================================================================
 enum Screen : uint8_t { SCR_RADIO, SCR_MENU, SCR_STATIONS, SCR_WIFI_SCAN,
-                        SCR_WIFI_PASS, SCR_CONTRAST, SCR_SLEEP, SCR_INFO, SCR_PORTAL, SCR_DISP };
+                        SCR_WIFI_PASS, SCR_CONTRAST, SCR_SLEEP, SCR_INFO, SCR_PORTAL, SCR_DISP, SCR_EQ };
+uint8_t eqRow = 0;
 Screen screen = SCR_RADIO;
 bool   dirty  = true;
 
@@ -922,9 +1001,9 @@ const char CHARSET[] =
   " !\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~";
 const int CHARSET_LEN = sizeof(CHARSET) - 1;
 
-const char *MENU_ITEMS[] = { "Senderliste", "WLAN per Handy", "WLAN per Tasten", "Anzeige",
+const char *MENU_ITEMS[] = { "Senderliste", "WLAN per Handy", "WLAN per Tasten", "Anzeige", "Klang",
                              "Helligkeit", "Schlaf-Timer", "Info", "Standby" };
-const int MENU_N = 8;
+const int MENU_N = 9;
 
 // ------------------------------------------------------------------------
 static void drawWifiIcon(int x, int y) {               // y = Unterkante
@@ -1176,6 +1255,35 @@ static void drawClassic() {
   } else drawDial(shown);
 }
 
+static void setEq(int band, int db, bool save) {
+  eqGain[band] = constrain(db, -EQ_MAX, EQ_MAX);
+  eqDirty = true;
+  dirty = true;
+  if (save) prefs.putBytes("eq", eqGain, 3);
+}
+static void saveEq() { prefs.putBytes("eq", eqGain, 3); }
+
+static void drawEqScreen() {
+  drawHeader("Klang");
+  static const char *LBL[3] = { "Bass", "Mitten", "H\xC3\xB6hen" };
+  u8g2.setFont(u8g2_font_6x10_tf);
+  for (int i = 0; i < 3; i++) {
+    int y = 23 + i * 13;
+    if (i == eqRow) u8g2.drawStr(0, y, ">");
+    u8g2.drawUTF8(7, y, LBL[i]);
+    const int bx = 47, bw = 56, cx = bx + bw / 2;
+    u8g2.drawFrame(bx, y - 7, bw, 8);
+    u8g2.drawVLine(cx, y - 9, 12);
+    int w = eqGain[i] * (bw / 2 - 2) / EQ_MAX;
+    if (w > 0) u8g2.drawBox(cx, y - 5, w, 4); else if (w < 0) u8g2.drawBox(cx + w, y - 5, -w, 4);
+    char b[6];
+    snprintf(b, sizeof(b), "%+d", eqGain[i]);
+    u8g2.drawStr(128 - 2 - u8g2.getStrWidth(b), y, b);
+  }
+  u8g2.setFont(u8g2_font_4x6_tf);
+  u8g2.drawStr(0, 63, "^v dB   OK Zeile   * fertig");
+}
+
 static void drawList(const char *title, int n, const char *(*item)(int), int mark) {
   drawHeader(title);
   const int rows = 4;
@@ -1312,6 +1420,7 @@ static void render() {
     case SCR_CONTRAST:  drawContrast(); break;
     case SCR_SLEEP:     drawList("Schlaf-Timer", 5, sleepItem, -1); break;
     case SCR_DISP:      drawList("Anzeige", DISP_N, dispItem, dispStyle); break;
+    case SCR_EQ:        drawEqScreen(); break;
     case SCR_INFO:      drawInfo(); break;
     case SCR_PORTAL:    drawPortal(); break;
   }
@@ -1730,6 +1839,7 @@ static void handleStatus() {
   {
     int m;
     j += ",\"disp\":" + String(dispStyle);
+    j += ",\"eq\":[" + String(eqGain[0]) + "," + String(eqGain[1]) + "," + String(eqGain[2]) + "]";
     j += ",\"sch\":" + String(schedMode) + ",\"son\":\"" + hhmm(schedOn) + "\",\"soff\":\"" + hhmm(schedOff) + "\"";
     j += ",\"time\":\"" + (nowMinutes(m) ? hhmm(m) : String("")) + "\"";
   }
@@ -1772,6 +1882,10 @@ static void handleCmd() {
     contrast = constrain(server.arg("v").toInt(), 0, 255);
     u8g2.setContrast(contrast);
     scheduleSave();
+  } else if (c == "eq") {
+    const char *K[3] = { "b", "m", "t" };
+    for (int i = 0; i < 3; i++) if (server.hasArg(K[i])) setEq(i, server.arg(K[i]).toInt(), false);
+    saveEq();
   } else if (c == "disp") {
     setDispStyle(server.arg("s").toInt());
   } else if (c == "sched") {
@@ -2062,10 +2176,11 @@ static void handleKey(const KeyEvent &e) {
           case 1: startPortal(); break;
           case 2: openWifiSetup(); break;
           case 3: screen = SCR_DISP; listSel = dispStyle; listTop = 0; break;
-          case 4: screen = SCR_CONTRAST; break;
-          case 5: screen = SCR_SLEEP; listSel = sleepSel; listTop = 0; break;
-          case 6: screen = SCR_INFO; infoPage = 0; break;
-          case 7: screen = SCR_RADIO; enterStandby(true); break;
+          case 4: screen = SCR_EQ; eqRow = 0; break;
+          case 5: screen = SCR_CONTRAST; break;
+          case 6: screen = SCR_SLEEP; listSel = sleepSel; listTop = 0; break;
+          case 7: screen = SCR_INFO; infoPage = 0; break;
+          case 8: screen = SCR_RADIO; enterStandby(true); break;
         }
       }
       break;
@@ -2117,6 +2232,14 @@ static void handleKey(const KeyEvent &e) {
       break;
 
     // ---------------------------------------------------------- SCHLAF-TIMER
+    case SCR_EQ:
+      if (e.key == K_LEFT  && step) setEq(eqRow, eqGain[eqRow] + 1, false);
+      if (e.key == K_RIGHT && step) setEq(eqRow, eqGain[eqRow] - 1, false);
+      if (e.key == K_OK && e.ev == EV_SHORT) eqRow = (eqRow + 1) % 3;
+      if (e.key == K_OK && e.ev == EV_LONG) { for (int i = 0; i < 3; i++) setEq(i, 0, false); }
+      if (e.key == K_MENU) { saveEq(); screen = SCR_MENU; listSel = menuSel; }
+      break;
+
     case SCR_DISP:
       if (e.key == K_LEFT  && step) listSel = (listSel + DISP_N - 1) % DISP_N;
       if (e.key == K_RIGHT && step) listSel = (listSel + 1) % DISP_N;
@@ -2188,6 +2311,9 @@ void setup() {
   contrast   = constrain(prefs.getInt("contrast", 200), 0, 255);
   schedMode  = min<uint8_t>(prefs.getUChar("schMode", 0), 2);
   dispStyle  = min<uint8_t>(prefs.getUChar("dSty", 0), DISP_N - 1);
+  if (prefs.getBytesLength("eq") == 3) prefs.getBytes("eq", eqGain, 3);
+  for (int i = 0; i < 3; i++) eqGain[i] = constrain(eqGain[i], -EQ_MAX, EQ_MAX);
+  eqDirty = true;
   schedOn    = min<uint16_t>(prefs.getUShort("schOn", 7 * 60), 1439);
   schedOff   = min<uint16_t>(prefs.getUShort("schOff", 22 * 60), 1439);
   configTzTime(TZ_INFO, "pool.ntp.org", "time.google.com", "fritz.box");

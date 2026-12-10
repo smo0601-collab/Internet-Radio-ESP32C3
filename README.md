@@ -4,7 +4,7 @@
 
 Ein kleines Internetradio im Stil der 50er-Jahre mit ESP32-C3 SuperMini, 0,96"-OLED mit 4 Tasten, MAX98357A-Verstärker und 3-W-Lautsprecher. Das kompakte Gehäuse (102 × 67 × 44 mm) ist komplett 3D-druckbar. Bedient wird es am Gerät über 4 Tasten oder im Browser.
 
-**Version 1.9.4** · [Anleitung als PDF](docs/RetroRadio_Anleitung.pdf) · [Releases](../../releases)
+**Version 1.10.0** · [Anleitung als PDF](docs/RetroRadio_Anleitung.pdf) · [Releases](../../releases)
 
 ## Funktionen
 
@@ -152,7 +152,19 @@ Die Tasten am Modul sind von oben nach unten mit **^ v # \*** bedruckt. Im Radio
 
 Halte ^ oder v gedrückt, um schnell durchzublättern. Im Standby weckt jede Taste das Radio wieder auf.
 
-**Menü:** Senderliste · WLAN per Handy · WLAN per Tasten · Anzeige · Helligkeit · Schlaf-Timer (15/30/60/90 min) · Info (Web-Adresse, Login, Signal) · Standby
+**Menü:** Senderliste · WLAN per Handy · WLAN per Tasten · Anzeige · Klang · Helligkeit · Schlaf-Timer (15/30/60/90 min) · Info (Web-Adresse, Login, Signal) · Standby
+
+### Klang (Bass · Mitten · Höhen)
+
+Ein 3-Band-Klangregler, je −10 bis +10 dB:
+- **Am Radio:** Menü → **Klang**. ▲/▼ ändern den Wert, OK springt zur nächsten Zeile (lang: alles auf 0), ≡ speichert und geht zurück.
+- **In der Web-Oberfläche:** oben unter der Lautstärke auf **„Klang: Bass · Mitten · Höhen“** tippen, dann erscheinen drei Schieberegler und „Klang zurücksetzen“.
+
+Technik:
+- **Filter:** Bass ist ein Kuhschwanzfilter bei 200 Hz, die Mitten eine Glocke bei 1 kHz, die Höhen ein Kuhschwanzfilter bei 4 kHz.
+- **Festkomma:** Der ESP32-C3 hat keine Gleitkomma-Einheit, deshalb wird mit ganzen Zahlen gerechnet. Auf dem PC gemessen treffen die Filter die Sollwerte auf 0,1 dB genau.
+- **Reserve:** Bei Anhebungen wird das Signal vorher um die halbe Anhebung abgesenkt, damit es nicht übersteuert.
+- **Kein Aufwand bei 0 dB:** Stehen alle drei auf 0, wird gar nicht gefiltert.
 
 ### Anzeigen
 
@@ -289,6 +301,7 @@ Bleibt ein Firmware-Update 30 Sekunden lang ohne neue Daten stehen, startet das 
 
 | Version | Änderungen |
 |---|---|
+| 1.10.0 | Klangregler Bass/Mitten/Höhen (−10…+10 dB) am Radio (Menü → Klang) und in der Web-Oberfläche, Festkomma-Filter |
 | 1.9.4 | Untere zwei Tasten getauscht: OK (3. Taste) wechselt den Sender, ≡ (unten) öffnet das Menü |
 | 1.9.3 | Tasten-Reihenfolge korrigiert: von oben ▲ lauter, ▼ leiser, OK, ≡ Menü (vorher Menü, OK, lauter, leiser) |
 | 1.9.2 | Diagnose liest den Speicherabzug des letzten Absturzes aus (Task, Adresse, Ursache, Stapel). Jedes Release enthält die `…_debug.elf` zum Zuordnen der Adressen. |
