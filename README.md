@@ -232,7 +232,7 @@ Die 4 Kappen werden **von innen** durch die Frontwand gesteckt. Ihr Stößel mit
 | Bauteil | Halterung | So geht's |
 |---|---|---|
 | **Display-Modul** | 4 Schraubsäulen | Erst die 4 Tastenkappen von innen in die Löcher stecken, dann das Modul darauflegen und mit **4 × M2 × 6** festschrauben. Schrauben nur handfest anziehen. |
-| **Lautsprecher** | Rahmen mit Klemmrippen | Von hinten in den Rahmen hinter dem Grill drücken, mit etwas Heißkleber sichern. |
+| **Lautsprecher** | 2 Winkel an den oberen Ecken (je 10 mm), unten liegt er auf dem Boden | Von hinten unter die beiden Winkel hinter dem Grill schieben, an die Frontwand drücken und mit etwas Heißkleber sichern. |
 | **ESP32-C3** | Halter mit Schlitz am Antennen-Ende, USB-Öffnung der Rückwand am USB-Ende | Dupont-Buchsen vorher aufstecken. Platine hochkant, **USB-C zur Wand und nach hinten**, mit dem Antennen-Ende in den Schlitz an der rechten Wand stecken (bis zum Anschlag). Beim Aufsetzen der Rückwand die USB-Buchse in ihre Öffnung führen. Die Öffnung legt Höhe und Wandabstand fest. |
 | **MAX98357A** | 2 Schienen unter dem Deckel mit Anschlag vorn | Von hinten einschieben, **Schraubklemme vorn**, Stiftleiste hinten. Die Schienenlippen enden 4,5 mm vor dem hinteren Ende, dort ist Platz für die Stiftleiste. |
 
@@ -241,7 +241,7 @@ Der ESP-Halter fasst nur die ersten 1,0 mm am Antennen-Ende, denn die Stiftleist
 ## Zusammenbau
 
 1. Alles nach Steckplan zusammenstecken und auf dem Tisch testen (Ton, Display, Tasten).
-2. Lautsprecher in den Rahmen hinter dem Grill drücken und mit etwas Heißkleber sichern.
+2. Lautsprecher hinter dem Grill unter die beiden Eckwinkel schieben, an die Frontwand drücken und mit etwas Heißkleber sichern.
 3. Schale mit der Front nach unten hinlegen. Die 4 Tastenkappen von innen in ihre Löcher stecken: ▲ oben, dann ▼, OK und ≡ unten.
 4. Display-Modul auf die Säulen legen, Display zum Fenster, Stiftleiste oben. Mit 4 × M2 × 6 festschrauben und prüfen, ob jede Kappe sauber klickt.
 5. Dupont-Kabel auf ESP und Verstärker stecken. Dann beide von hinten in ihre Halter schieben: den ESP hochkant an der rechten Wand, den Verstärker oben links in die Schienen.
