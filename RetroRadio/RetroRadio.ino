@@ -63,7 +63,7 @@
 #include <ArduinoOTA.h>
 #include <LittleFS.h>
 #include <vector>
-#define FW_VERSION "1.10.0"
+#define FW_VERSION "1.10.1"
 #include "webui.h"
 
 #include "AudioFileSourceICYStream.h"
@@ -562,6 +562,26 @@ public:
 
   bool SetRate(int hz) override { rate = hz; eqDirty = true; return AudioOutputI2S::SetRate(hz); }
 
+  // Den I2S-Kanal beim Senderwechsel NICHT abbauen: Die Bibliothek gibt sonst bei jedem Wechsel
+  // Kanal und ~18 KB DMA-Puffer frei und legt sie neu an. Bei knappem Speicher schlägt das fehl
+  // und endet in einem assert (Absturz in 1.9.x, Speicherabzug: i2s_register_channel).
+  bool begin() override {
+    if (i2sOn) return true;                            // läuft schon -> nichts neu anlegen
+    return AudioOutputI2S::begin();
+  }
+  bool stop() override {
+    if (!i2sOn) return false;
+    // Stille in alle DMA-Puffer schreiben, sonst wiederholt der DMA den letzten Ton
+    static const int16_t z[128] = { 0 };
+    size_t w = 0, total = 0, need = (size_t)_buffers * _bufferWords * 4 + sizeof(z);
+    while (total < need && i2s_channel_write(_tx_handle, z, sizeof(z), &w, 50) == ESP_OK && w) total += w;
+    pending = false;
+    for (int i = 0; i < 3; i++) bq[i].x1 = bq[i].x2 = bq[i].y1 = bq[i].y2 = 0;
+    return true;
+  }
+  // wirklich abbauen (nur vor einem Firmware-Update, damit das WLAN den Speicher bekommt)
+  void shutdown() { AudioOutputI2S::stop(); pending = false; }
+
   void updateEq() {
     eqDirty = false;
     eqOn = eqGain[0] || eqGain[1] || eqGain[2];
@@ -821,6 +841,7 @@ static void audioTask(void *) {
     if (release) {                             // Firmware-Update: Speicher für WLAN freimachen
       wantStation = -1;
       closeStream();
+      if (aOut) aOut->shutdown();
       playState = PS_STOPPED;
       if (aBufMem) { free(aBufMem); aBufMem = nullptr; }
       bufSize = 0; bufPct = 0;
