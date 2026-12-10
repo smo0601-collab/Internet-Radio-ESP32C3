@@ -99,6 +99,7 @@ AMP_CX        = 26.0
 AMP_Z_BOT     = 38.4               # Unterseite der Platine
 AMP_PCB_T     = 1.6
 AMP_HDR_ZONE  = 4.5                # hinten: Stiftleiste, dort keine Schienenlippen
+AMP_SIDE_CLR  = 0.0                # seitliche Luft je Seite (Probedruck: 0,3 war 0,6 mm zu breit)
 
 # --- Rückwand-Verschraubung (M3 x 8 Blechschrauben)
 BOSS_D, BOSS_HOLE, SCREW_CLEAR, BOSS_LEN = 7.0, 2.6, 3.3, 9.0
@@ -316,8 +317,9 @@ def make_shell():
     zb, zt = AMP_Z_BOT, AMP_Z_BOT + AMP_PCB_T
     zr = zb - 1.0                                      # Unterkante der Schienen
     a = Manifold()
-    for (wx0, wx1, lx0, lx1) in [(ax0 - 0.3 - 1.4, ax0 - 0.3, ax0 - 0.8, ax0 + 0.9),     # Lippen greifen 0,5 mm
-                                 (ax1 + 0.3, ax1 + 0.3 + 1.4, ax1 - 0.9, ax1 + 0.8)]:    # in die Wand (sauber verbunden)
+    c = AMP_SIDE_CLR
+    for (wx0, wx1, lx0, lx1) in [(ax0 - c - 1.4, ax0 - c, ax0 - c - 0.5, ax0 + 0.9),     # Lippen greifen 0,5 mm
+                                 (ax1 + c, ax1 + c + 1.4, ax1 - 0.9, ax1 + c + 0.5)]:    # in die Wand (sauber verbunden)
         hz = H + 1 - zr
         prof = [(ay0 - 1.2, zr), (ay_lip, zr), (ay_lip, H + 1), (ay0 - 1.2 - hz, H + 1)]
         a += _yz_prism(prof, wx0, wx1)

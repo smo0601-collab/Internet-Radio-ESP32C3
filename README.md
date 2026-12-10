@@ -294,6 +294,7 @@ Bleibt ein Firmware-Update 30 Sekunden lang ohne neue Daten stehen, startet das 
 | 1.9.0 | 6 Anzeigen für den Radio-Bildschirm (Klassisch, Große Uhr, VU-Meter, Equalizer, Zeichenregen, Snake), neuer Reiter „Anzeige“ und Menüpunkt „Anzeige“, Pegelmessung im Audio-Ausgang |
 | 1.8.1 | Reiter ließen sich nicht wählen, wenn der Browser noch das alte Stylesheet gespeichert hatte. Das Stylesheet wird jetzt mit der Version geladen. |
 | 1.8.0 | Web-Oberfläche mit Reitern; An- und Auszeit (Display aus oder Standby) mit Uhrzeit per NTP statt Helligkeitsregler; Update-Text korrigiert |
+| Gehäuse v3.3 | Verstärker-Schienen 0,6 mm enger (Innenweite 18,0 mm statt 18,6 mm, nach Probedruck) |
 | Gehäuse v3.2 | ESP-Halter neu: nur noch ein Halter mit 1,6-mm-Schlitz am Antennen-Ende, das USB-Ende sitzt in der USB-Öffnung der Rückwand. Die Leisten mit Lippen sind weg (Platine passte nicht, Lötstellen stießen an). Die Rückwand ist unverändert. |
 | Gehäuse v3.1 | Tastenkappen ließen sich nicht einsetzen (Kopf und Kragen größer als das Loch): jetzt von innen einsetzbar, Stößel steht 1 mm vor. Display-Fenster 0,5 mm nach rechts und 0,5 mm nach unten. Kappen werden mit dem Kragen nach unten gedruckt. |
 | Gehäuse v3 | Lautsprecher 17 mm, ESP mit Stiftleisten nach unten (hochkant), Verstärker unter dem Deckel, druckfreundliche Front mit Schlitzgrill, zweifarbiger Schriftzug „Smo’s RetroRadio“ und Tastensymbole |
