@@ -233,10 +233,10 @@ Die 4 Kappen werden **von innen** durch die Frontwand gesteckt. Ihr Stößel mit
 |---|---|---|
 | **Display-Modul** | 4 Schraubsäulen | Erst die 4 Tastenkappen von innen in die Löcher stecken, dann das Modul darauflegen und mit **4 × M2 × 6** festschrauben. Schrauben nur handfest anziehen. |
 | **Lautsprecher** | Rahmen mit Klemmrippen | Von hinten in den Rahmen hinter dem Grill drücken, mit etwas Heißkleber sichern. |
-| **ESP32-C3** | Leisten unter und über der Platine an der rechten Wand, Tasche vorn, Gabel an der Rückwand | Dupont-Buchsen vorher aufstecken. Platine hochkant, **USB-C zur Wand und nach hinten**, von hinten zwischen die Leisten schieben, bis die Vorderkante in der Tasche sitzt. Beim Zuschrauben greift die Gabel der Rückwand um das hintere Ende. |
+| **ESP32-C3** | Halter mit Schlitz am Antennen-Ende, USB-Öffnung der Rückwand am USB-Ende | Dupont-Buchsen vorher aufstecken. Platine hochkant, **USB-C zur Wand und nach hinten**, mit dem Antennen-Ende in den Schlitz an der rechten Wand stecken (bis zum Anschlag). Beim Aufsetzen der Rückwand die USB-Buchse in ihre Öffnung führen. Die Öffnung legt Höhe und Wandabstand fest. |
 | **MAX98357A** | 2 Schienen unter dem Deckel mit Anschlag vorn | Von hinten einschieben, **Schraubklemme vorn**, Stiftleiste hinten. Die Schienenlippen enden 4,5 mm vor dem hinteren Ende, dort ist Platz für die Stiftleiste. |
 
-Die Lippen fassen nur 0,8 mm über die Platinenkanten, die Lötstummel der Stiftleisten bleiben frei. Stummel auf der Bauteilseite des ESP dürfen bis 2 mm lang sein.
+Der ESP-Halter fasst nur die ersten 1,0 mm am Antennen-Ende, denn die Stiftleisten beginnen erst 1,1 mm hinter der Kante. Auf der Bauteilseite liegt nichts an, Lötstellen, Antenne und USB-Buchse bleiben frei, und bis zur Wand sind dort 5 mm Platz. Der Schlitz ist 1,6 mm breit und nimmt Platinen bis 1,45 mm Dicke auf. **Ist die Platine dicker als 1,1 mm**, stößt sie an den kleinen Finger innen an der Rückwand neben der USB-Öffnung. Diesen Finger schneidest du dann einfach mit einem Cutter ab, neu drucken musst du die Rückwand nicht. Am Verstärker fassen die Lippen 0,9 mm über die Kanten.
 
 ## Zusammenbau
 
@@ -294,6 +294,7 @@ Bleibt ein Firmware-Update 30 Sekunden lang ohne neue Daten stehen, startet das 
 | 1.9.0 | 6 Anzeigen für den Radio-Bildschirm (Klassisch, Große Uhr, VU-Meter, Equalizer, Zeichenregen, Snake), neuer Reiter „Anzeige“ und Menüpunkt „Anzeige“, Pegelmessung im Audio-Ausgang |
 | 1.8.1 | Reiter ließen sich nicht wählen, wenn der Browser noch das alte Stylesheet gespeichert hatte. Das Stylesheet wird jetzt mit der Version geladen. |
 | 1.8.0 | Web-Oberfläche mit Reitern; An- und Auszeit (Display aus oder Standby) mit Uhrzeit per NTP statt Helligkeitsregler; Update-Text korrigiert |
+| Gehäuse v3.2 | ESP-Halter neu: nur noch ein Halter mit 1,6-mm-Schlitz am Antennen-Ende, das USB-Ende sitzt in der USB-Öffnung der Rückwand. Die Leisten mit Lippen sind weg (Platine passte nicht, Lötstellen stießen an). Die Rückwand ist unverändert. |
 | Gehäuse v3.1 | Tastenkappen ließen sich nicht einsetzen (Kopf und Kragen größer als das Loch): jetzt von innen einsetzbar, Stößel steht 1 mm vor. Display-Fenster 0,5 mm nach rechts und 0,5 mm nach unten. Kappen werden mit dem Kragen nach unten gedruckt. |
 | Gehäuse v3 | Lautsprecher 17 mm, ESP mit Stiftleisten nach unten (hochkant), Verstärker unter dem Deckel, druckfreundliche Front mit Schlitzgrill, zweifarbiger Schriftzug „Smo’s RetroRadio“ und Tastensymbole |
 | 1.7.2 | Speicher: Stream-Puffer lässt 120 KB frei (vorher sank der freie Speicher beim Abspielen bis auf 1 KB, das WLAN wurde langsam), Ausgabepuffer 8 statt 10. Diagnose: Startgrund mit Code, keine falsche Warnung „Audio-Task reagiert nicht“, Senderwechsel zählt nicht mehr als Aussetzer. |

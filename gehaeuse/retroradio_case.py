@@ -82,7 +82,9 @@ Y_PCB      = Y_KEYTOP + KEY_H                           # Vorderseite Modulplati
 #     Steht hochkant an der rechten Wand: Bauteilseite (USB-C, Chip) zur Wand,
 #     Stifte zeigen waagerecht ins Gehäuse. Einschub von hinten, USB-C in der Rückwand.
 ESP_W, ESP_PCB_L, USB_OVER = 18.0, 22.5, 1.0   # Platine 18 x 22,5, USB-C steht 1 mm über
-PCB_T        = 1.0
+PCB_T        = 1.0                 # Nennmaß (Deckel-Finger und USB-Öffnung sind darauf ausgelegt)
+ESP_SLOT     = 1.6                 # Schlitz am Antennen-Ende ab Bauteilseite (Platinen 0,8 ... 1,45 mm)
+ESP_ZTOL     = 0.3
 ESP_X_COMP   = 95.0                # Bauteilseite der Platine (x)
 ESP_Z0       = 9.5                 # Unterkante der Platine (über dem Schraubdom unten rechts)
 ESP_HDR      = 2.5                 # Kunststoff der Stiftleiste
@@ -288,30 +290,25 @@ def make_shell():
 
     inner_clip = prism_xz(profile(WALL_S - 0.3), WALL_F - 0.3, SHELL_D)   # bis in die Wände
 
-    # --- ESP32-C3-Halter: hochkant an der rechten Wand (alle Teile laufen in y = Druckrichtung)
-    xc, xp = ESP_X_COMP, ESP_X_COMP - PCB_T               # Bauteil-/Stiftseite
+    # --- ESP32-C3-Halter: hochkant an der rechten Wand.
+    #     USB-Ende: die USB-Buchse sitzt in der Öffnung der Rückwand (legt Höhe und Wandabstand fest).
+    #     Antennen-Ende: Halter mit 2-mm-Schlitz und Anschlag, fasst nur die ersten 1,0 mm der Kante
+    #     (Stiftleisten beginnen erst 1,1 mm hinter der Kante, Bauteilseite bleibt frei).
+    xc = ESP_X_COMP
+    xs = xc - ESP_SLOT
     ez0, ez1 = ESP_Z0, ESP_Z0 + ESP_W
-    yf = ESP_Y0
+    yf = ESP_Y0 - 0.5                                  # Anschlag 0,5 mm Luft für längere Platinen
+    tz = ESP_ZTOL
     t = 0.15
-    e = Manifold()
-    y_end = SHELL_D - 0.2 - USB_OVER - 1.0              # dahinter greift die Gabel der Rückwand
-    # Leisten unter und über der Platine (tragen Platine, Stiftleiste und Dupont-Buchsen),
-    # an der Wand angesetzt, vorn 45° angeschrägt
-    for (z0, z1) in [(ez0 - t - 1.6, ez0 - t), (ez1 + t, ez1 + t + 1.6)]:
-        e += box(xp - ESP_HDR - 1.0, W, yf - 1.2, y_end, z0, z1)
-        e += Manifold.batch_hull([box(W - 3, W, yf - 1.2 - 12, yf - 1.2 - 11.99, z0, z1),
-                                  box(xp - ESP_HDR - 1.0, W, yf - 1.2, yf - 1.19, z0, z1)])
-    # Lippen auf der Bauteilseite (0,8 mm über die Kanten, Lötstummel bleiben frei)
-    e += box(xc + t, xc + t + 1.2, yf - 1.2, y_end, ez0 - t - 0.01, ez0 + 0.8)
-    e += box(xc + t, xc + t + 1.2, yf - 1.2, y_end, ez1 - 0.8, ez1 + t + 0.01)
-    # vorderer Anschlag mit Tasche für die Platinenkante (Stiftleiste beginnt 1,1 mm hinter der Kante)
-    blk = box(xp - t - 1.2, W, yf - 1.2, yf + 0.8, ez0 - 1.5, ez1 + 1.5)
-    blk = blk - box(xp - t, xc + t, yf, yf + 5, ez0 - t, ez1 + t)            # Platine
-    blk = blk - box(xc + t, W - 2.2, yf, yf + 5, ez0 + 2.2, ez1 - 2.2)       # Antenne/Bauteile frei
-    ramp = Manifold.batch_hull([box(xp - t - 1.2, W, yf - 1.2, yf - 1.19, ez0 - 1.5, ez1 + 1.5),
-                                box(W - 3, W, yf - 1.2 - 9, yf - 1.2 - 8.99, ez0 - 1.5, ez1 + 1.5)])
-    e += blk + ramp
-    shell = shell + (e ^ inner_clip)
+    hz0, hz1 = ez0 - tz - 1.6, ez1 + tz + 1.6
+    blk = box(xs - 1.6, W, yf - 1.6, yf + 1.5, hz0, hz1)
+    blk = blk - box(xs, W + 1, yf, yf + 5, ez0 - tz, ez1 + tz)                 # Schlitz + Bauteilseite frei
+    blk = blk - box(xs - 2, W + 1, yf + 1.5 - 0.01, yf + 5, hz0 - 1, hz1 + 1)
+    # die Finger oben/unten nur 1,0 mm tief (Stiftleisten!), der Finger auf der Stiftseite ebenso
+    blk = blk - box(xs - 2, W + 1, yf + 1.0, yf + 5, hz0 - 1, hz1 + 1)
+    ramp = Manifold.batch_hull([box(xs - 1.6, W, yf - 1.6, yf - 1.59, hz0, hz1),
+                                box(W - 3, W, yf - 1.6 - 9, yf - 1.6 - 8.99, hz0, hz1)])
+    shell = shell + ((blk + ramp) ^ inner_clip)
 
     # --- Verstärker-Schienen: hängen am Deckel, vorn 45° angeschrägt (stützenfrei)
     ax0, ax1 = AMP_CX - AMP_W / 2, AMP_CX + AMP_W / 2
