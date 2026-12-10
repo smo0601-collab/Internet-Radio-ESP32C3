@@ -41,6 +41,7 @@ TOL          = 0.3
 
 # --- Lautsprecher 70 x 30 x 17 (Kalotte mittig), liegt unten links hinter dem Grill
 SPK_W, SPK_H, SPK_D = 70.0, 30.0, 17.0
+SPK_CORNER_L = 10.0                # Halter nur an den oberen Ecken, Schenkel je 10 mm
 SPK_X0, SPK_Z0      = WALL_S + 1.7, WALL_S + 0.4
 
 # --- Schlitzgrill (Frontansicht): senkrechte Schlitze, durchgehend -> druckt ohne Brücken
@@ -249,16 +250,16 @@ def make_shell():
            rrect((fx0 + fx1) / 2, (fz0 + fz1) / 2, fx1 - fx0, fz1 - fz0, GR_R, -2, 2)
     shell = shell - ring
 
-    # --- Lautsprecher-Rahmen hinter dem Grill (Lautsprecher liegt an der Frontwand an)
+    # --- Lautsprecher-Halter hinter dem Grill: nur die beiden oberen Ecken (je 10 mm lange Winkel),
+    #     unten kein Rahmen mehr (Lautsprecher liegt auf dem Boden und an der Frontwand an)
     sx0, sz0 = SPK_X0, SPK_Z0
     sx1, sz1 = sx0 + SPK_W + 2 * TOL, sz0 + SPK_H + 2 * TOL
     rim = box(sx0 - 1.2, sx1 + 1.2, WALL_F - 0.1, WALL_F + 6, sz0 - 1.2, sz1 + 1.2) - \
           box(sx0, sx1, WALL_F - 1, WALL_F + 7, sz0, sz1)
-    rim = rim ^ prism_xz(profile(WALL_S - 0.2), 0, SHELL_D)       # an die Außenwände angepasst
-    # Klemmrippen (halten den Lautsprecher saugend, etwas Heißkleber genügt)
-    for xx in (sx0 + 12, sx1 - 12):
-        rim = rim + box(xx - 0.6, xx + 0.6, WALL_F + 1, WALL_F + 6, sz1 - 0.25, sz1)
-        rim = rim + box(xx - 0.6, xx + 0.6, WALL_F + 1, WALL_F + 6, sz0, sz0 + 0.25)
+    L = SPK_CORNER_L
+    corners = box(sx0 - 2, sx0 + L, WALL_F - 1, WALL_F + 7, sz1 - L, sz1 + 2) + \
+              box(sx1 - L, sx1 + 2, WALL_F - 1, WALL_F + 7, sz1 - L, sz1 + 2)
+    rim = (rim ^ corners) ^ prism_xz(profile(WALL_S - 0.2), 0, SHELL_D)       # an die Außenwände angepasst
     shell = shell + rim
 
     # --- Bedienfeld: nur eine gravierte Zierlinie (keine vertiefte Fläche -> nichts schwebt)

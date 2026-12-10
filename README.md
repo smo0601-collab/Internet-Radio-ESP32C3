@@ -294,6 +294,7 @@ Bleibt ein Firmware-Update 30 Sekunden lang ohne neue Daten stehen, startet das 
 | 1.9.0 | 6 Anzeigen für den Radio-Bildschirm (Klassisch, Große Uhr, VU-Meter, Equalizer, Zeichenregen, Snake), neuer Reiter „Anzeige“ und Menüpunkt „Anzeige“, Pegelmessung im Audio-Ausgang |
 | 1.8.1 | Reiter ließen sich nicht wählen, wenn der Browser noch das alte Stylesheet gespeichert hatte. Das Stylesheet wird jetzt mit der Version geladen. |
 | 1.8.0 | Web-Oberfläche mit Reitern; An- und Auszeit (Display aus oder Standby) mit Uhrzeit per NTP statt Helligkeitsregler; Update-Text korrigiert |
+| Gehäuse v3.5 | Lautsprecher-Rahmen unten entfernt, nur noch Winkel an den beiden oberen Ecken (Schenkel je 10 mm) |
 | Gehäuse v3.4 | Nach Probedruck: Tastenkappen-Kragen 0,4 mm dicker (Modul bleibt an seiner Stelle), Verstärker-Schienen nochmals 0,6 mm enger (Innenweite 17,4 mm), ESP-Halter am Antennen-Ende 1 mm höher. Rückwand unverändert. |
 | Gehäuse v3.3 | Verstärker-Schienen 0,6 mm enger (Innenweite 18,0 mm statt 18,6 mm, nach Probedruck) |
 | Gehäuse v3.2 | ESP-Halter neu: nur noch ein Halter mit 1,6-mm-Schlitz am Antennen-Ende, das USB-Ende sitzt in der USB-Öffnung der Rückwand. Die Leisten mit Lippen sind weg (Platine passte nicht, Lötstellen stießen an). Die Rückwand ist unverändert. |
