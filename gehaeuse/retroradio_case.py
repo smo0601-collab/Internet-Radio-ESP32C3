@@ -71,11 +71,12 @@ CAP_SHAFT  = (6.2, 3.6)            # Stößel durch die Front (B x H), vorn mit 
 CAP_HOLE   = (6.6, 4.0)            # Loch in der Front (0,2 mm Luft je Seite)
 CAP_FLANGE = (7.6, 5.0)            # Kragen hinter der Front, 0,5 mm Auflage je Seite
 CAP_OUT    = 1.0                   # so weit steht die Taste vorn heraus
-CAP_FL_T   = 1.25                  # Kragen liegt direkt auf dem Taster (0,1 mm Luft)
+CAP_FL_T0  = 1.25                  # Bezugsmaß für die Lage des Moduls (unverändert)
+CAP_FL_T   = CAP_FL_T0 + 0.4       # Kragen hinten 0,4 mm dicker (Probedruck: Kappen erreichten die Taster nicht)
 CAP_SYM    = ("up", "down", "OK", "menu")
 # Tiefenlage (y): Taster-Oberkante und Platine ergeben sich daraus
 Y_FLANGE0  = WALL_F + 0.15
-Y_KEYTOP   = Y_FLANGE0 + CAP_FL_T + 0.1                 # 0,1 mm Luft bis zum Taster
+Y_KEYTOP   = Y_FLANGE0 + CAP_FL_T0 + 0.1                # Lage der Taster/des Moduls bleibt
 Y_PCB      = Y_KEYTOP + KEY_H                           # Vorderseite Modulplatine
 
 # --- ESP32-C3 SuperMini, Stiftleisten nach UNTEN eingelötet (Dupont-Buchsen gesteckt).
@@ -85,6 +86,7 @@ ESP_W, ESP_PCB_L, USB_OVER = 18.0, 22.5, 1.0   # Platine 18 x 22,5, USB-C steht 
 PCB_T        = 1.0                 # Nennmaß (Deckel-Finger und USB-Öffnung sind darauf ausgelegt)
 ESP_SLOT     = 1.6                 # Schlitz am Antennen-Ende ab Bauteilseite (Platinen 0,8 ... 1,45 mm)
 ESP_ZTOL     = 0.3
+ESP_HOLD_DZ  = 1.0                 # Halter am Antennen-Ende 1 mm höher (Probedruck); Rückwand unverändert
 ESP_X_COMP   = 95.0                # Bauteilseite der Platine (x)
 ESP_Z0       = 9.5                 # Unterkante der Platine (über dem Schraubdom unten rechts)
 ESP_HDR      = 2.5                 # Kunststoff der Stiftleiste
@@ -99,7 +101,7 @@ AMP_CX        = 26.0
 AMP_Z_BOT     = 38.4               # Unterseite der Platine
 AMP_PCB_T     = 1.6
 AMP_HDR_ZONE  = 4.5                # hinten: Stiftleiste, dort keine Schienenlippen
-AMP_SIDE_CLR  = 0.0                # seitliche Luft je Seite (Probedruck: 0,3 war 0,6 mm zu breit)
+AMP_SIDE_CLR  = -0.3               # je Seite; Innenweite 17,4 mm (zwei Probedrucke: je 0,6 mm zu breit)
 
 # --- Rückwand-Verschraubung (M3 x 8 Blechschrauben)
 BOSS_D, BOSS_HOLE, SCREW_CLEAR, BOSS_LEN = 7.0, 2.6, 3.3, 9.0
@@ -297,7 +299,7 @@ def make_shell():
     #     (Stiftleisten beginnen erst 1,1 mm hinter der Kante, Bauteilseite bleibt frei).
     xc = ESP_X_COMP
     xs = xc - ESP_SLOT
-    ez0, ez1 = ESP_Z0, ESP_Z0 + ESP_W
+    ez0, ez1 = ESP_Z0 + ESP_HOLD_DZ, ESP_Z0 + ESP_W + ESP_HOLD_DZ
     yf = ESP_Y0 - 0.5                                  # Anschlag 0,5 mm Luft für längere Platinen
     tz = ESP_ZTOL
     t = 0.15

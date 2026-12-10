@@ -221,7 +221,7 @@ Farb-Tipp: Gehäuse in Mint oder Rot, Kappen in Creme mit braunen Symbolen, Schr
 
 ![Bedienfeld](docs/Bedienfeld.png)
 
-Die 4 Kappen werden **von innen** durch die Frontwand gesteckt. Ihr Stößel mit dem Symbol (6,2 × 3,6 mm) schaut vorn 1 mm aus dem Loch (6,6 × 4,0 mm). Der Kragen (7,6 × 5,0 mm) liegt hinten an der Wand an, und das Display-Modul liegt direkt dahinter auf den Kappen. Jede Kappe drückt also direkt auf ihren Taster, kann nicht herausfallen und braucht weder Kleber noch Federn. Die Löcher haben vorn eine 0,4-mm-Fase gegen die breitgedrückte erste Schicht. Klemmt eine Kappe trotzdem, das Loch mit einer Nadelfeile leicht nacharbeiten.
+Die 4 Kappen werden **von innen** durch die Frontwand gesteckt. Ihr Stößel mit dem Symbol (6,2 × 3,6 mm) schaut vorn 1 mm aus dem Loch (6,6 × 4,0 mm). Der Kragen (7,6 × 5,0 mm, 1,65 mm dick) liegt hinten an der Wand an, und das Display-Modul liegt direkt dahinter auf den Kappen. Jede Kappe drückt also direkt auf ihren Taster, kann nicht herausfallen und braucht weder Kleber noch Federn. Die Löcher haben vorn eine 0,4-mm-Fase gegen die breitgedrückte erste Schicht. Klemmt eine Kappe trotzdem, das Loch mit einer Nadelfeile leicht nacharbeiten.
 
 ![Schnitt durch eine Tastenkappe](docs/Tastenkappe_Schnitt.png)
 
@@ -294,6 +294,7 @@ Bleibt ein Firmware-Update 30 Sekunden lang ohne neue Daten stehen, startet das 
 | 1.9.0 | 6 Anzeigen für den Radio-Bildschirm (Klassisch, Große Uhr, VU-Meter, Equalizer, Zeichenregen, Snake), neuer Reiter „Anzeige“ und Menüpunkt „Anzeige“, Pegelmessung im Audio-Ausgang |
 | 1.8.1 | Reiter ließen sich nicht wählen, wenn der Browser noch das alte Stylesheet gespeichert hatte. Das Stylesheet wird jetzt mit der Version geladen. |
 | 1.8.0 | Web-Oberfläche mit Reitern; An- und Auszeit (Display aus oder Standby) mit Uhrzeit per NTP statt Helligkeitsregler; Update-Text korrigiert |
+| Gehäuse v3.4 | Nach Probedruck: Tastenkappen-Kragen 0,4 mm dicker (Modul bleibt an seiner Stelle), Verstärker-Schienen nochmals 0,6 mm enger (Innenweite 17,4 mm), ESP-Halter am Antennen-Ende 1 mm höher. Rückwand unverändert. |
 | Gehäuse v3.3 | Verstärker-Schienen 0,6 mm enger (Innenweite 18,0 mm statt 18,6 mm, nach Probedruck) |
 | Gehäuse v3.2 | ESP-Halter neu: nur noch ein Halter mit 1,6-mm-Schlitz am Antennen-Ende, das USB-Ende sitzt in der USB-Öffnung der Rückwand. Die Leisten mit Lippen sind weg (Platine passte nicht, Lötstellen stießen an). Die Rückwand ist unverändert. |
 | Gehäuse v3.1 | Tastenkappen ließen sich nicht einsetzen (Kopf und Kragen größer als das Loch): jetzt von innen einsetzbar, Stößel steht 1 mm vor. Display-Fenster 0,5 mm nach rechts und 0,5 mm nach unten. Kappen werden mit dem Kragen nach unten gedruckt. |
