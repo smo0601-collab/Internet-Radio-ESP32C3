@@ -211,7 +211,7 @@ Gehäuse-Version 3. Außenmaß **102 × 67 × 46 mm** (B × H × T) plus 2 mm F�
 PLA oder PETG, 0,2 mm Schichthöhe (Tastenkappen besser 0,12 mm), 3 Wandlinien, 15 % Infill, **keine Stützen**.
 - **Schale:** mit der Front auf dem Druckbett. Die Front ist durchgehend glatt: Der Grill besteht aus durchgehenden senkrechten Schlitzen, das Display-Fenster hat gerade Wände mit nur 0,8 mm Fase. Es gibt keine vertieften Flächen, die in der Luft hängen würden. Zierlinien und Schriftzug sind nur schmale, 0,4 mm tiefe Rillen. Alle Halter im Inneren laufen in Druckrichtung und beginnen mit 45°-Schrägen. Schraubdome, Schienen und Leisten drucken deshalb ohne Stützen.
 - **Rückwand:** mit der Außenseite nach unten.
-- **Tastenkappen:** mit dem Kopf nach unten. Die Symbole ▲ ▼ OK ≡ liegen bündig im Kopf.
+- **Tastenkappen:** mit dem Kragen nach unten, die Symbole ▲ ▼ OK ≡ liegen oben bündig in der Stirnfläche. So gibt es keinen Überhang.
 
 **Zweifarbig drucken (AMS, MMU oder Farbwechsel):** Schriftzug und Symbole sind 0,6 mm tiefe Einlagen. Sie liegen direkt auf dem Druckbett, es wechselt also nur in den ersten 3 Schichten die Farbe. Das geht schnell und braucht kaum Spülmaterial. Ohne Mehrfarbdrucker druckst du einfarbig und füllst die Vertiefungen danach mit Acrylfarbe.
 
@@ -221,7 +221,7 @@ Farb-Tipp: Gehäuse in Mint oder Rot, Kappen in Creme mit braunen Symbolen, Schr
 
 ![Bedienfeld](docs/Bedienfeld.png)
 
-Die 4 Kappen stecken von innen in der Frontwand. Ein Kragen hält sie hinter der Wand. Das Display-Modul liegt direkt dahinter, sodass jede Kappe mit einem kleinen Stößel auf ihren Taster drückt. Die Kappen können also nicht herausfallen und brauchen weder Kleber noch Federn.
+Die 4 Kappen werden **von innen** durch die Frontwand gesteckt. Ihr Stößel mit dem Symbol (6,2 × 3,6 mm) schaut vorn 1 mm aus dem Loch (6,6 × 4,0 mm). Der Kragen (7,6 × 5,0 mm) liegt hinten an der Wand an, und das Display-Modul liegt direkt dahinter auf den Kappen. Jede Kappe drückt also direkt auf ihren Taster, kann nicht herausfallen und braucht weder Kleber noch Federn. Die Löcher haben vorn eine 0,4-mm-Fase gegen die breitgedrückte erste Schicht. Klemmt eine Kappe trotzdem, das Loch mit einer Nadelfeile leicht nacharbeiten.
 
 ![Schnitt durch eine Tastenkappe](docs/Tastenkappe_Schnitt.png)
 
@@ -294,6 +294,7 @@ Bleibt ein Firmware-Update 30 Sekunden lang ohne neue Daten stehen, startet das 
 | 1.9.0 | 6 Anzeigen für den Radio-Bildschirm (Klassisch, Große Uhr, VU-Meter, Equalizer, Zeichenregen, Snake), neuer Reiter „Anzeige“ und Menüpunkt „Anzeige“, Pegelmessung im Audio-Ausgang |
 | 1.8.1 | Reiter ließen sich nicht wählen, wenn der Browser noch das alte Stylesheet gespeichert hatte. Das Stylesheet wird jetzt mit der Version geladen. |
 | 1.8.0 | Web-Oberfläche mit Reitern; An- und Auszeit (Display aus oder Standby) mit Uhrzeit per NTP statt Helligkeitsregler; Update-Text korrigiert |
+| Gehäuse v3.1 | Tastenkappen ließen sich nicht einsetzen (Kopf und Kragen größer als das Loch): jetzt von innen einsetzbar, Stößel steht 1 mm vor. Display-Fenster 0,5 mm nach rechts und 0,5 mm nach unten. Kappen werden mit dem Kragen nach unten gedruckt. |
 | Gehäuse v3 | Lautsprecher 17 mm, ESP mit Stiftleisten nach unten (hochkant), Verstärker unter dem Deckel, druckfreundliche Front mit Schlitzgrill, zweifarbiger Schriftzug „Smo’s RetroRadio“ und Tastensymbole |
 | 1.7.2 | Speicher: Stream-Puffer lässt 120 KB frei (vorher sank der freie Speicher beim Abspielen bis auf 1 KB, das WLAN wurde langsam), Ausgabepuffer 8 statt 10. Diagnose: Startgrund mit Code, keine falsche Warnung „Audio-Task reagiert nicht“, Senderwechsel zählt nicht mehr als Aussetzer. |
 | 1.7.1 | Web-Update: Fehler im Klartext (z. B. falsches Partitionsschema, falsche Datei), Prüfung der Datei schon im Browser, Partitionen in der Diagnose. |

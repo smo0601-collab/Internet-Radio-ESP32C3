@@ -58,24 +58,24 @@ MOD_PCB_T      = 1.6
 MOD_HOLES      = (19.75, 11.35)    # Befestigungslöcher ±x/±z ab Modulmitte >>> nachmessen
 POST_D, POST_PILOT = 4.6, 1.7      # Schraubsäulen für M2 x 6 Blechschrauben
 POST_TIP_D, POST_TIP_L = 3.0, 2.2  # dünnes Ende (neben dem Display-Glas)
-DISP_DX, DISP_DZ   = -5.2, 1.1     # Sichtfläche relativ zur Modulmitte
+DISP_DX, DISP_DZ   = -4.7, 0.6     # Sichtfläche relativ zur Modulmitte (nach Probedruck: 0,5 mm rechts, 0,5 mm tiefer)
 DISP_W, DISP_H     = 25.0, 14.0    # Fensteröffnung innen
 KEY_DX             = 14.3
 KEY_DZ             = (7.85, 2.35, -3.15, -8.65)  # ^ v # *
 KEY_H              = 2.5           # Höhe der Taster über der Platine   >>> nachmessen
 
-# --- lose Tastenkappen
-CAP_HEAD   = (6.4, 4.6)            # Kopf vorn (B x H)
-CAP_SHAFT  = (5.0, 3.4)            # Schaft durch die Front
-CAP_HOLE   = (5.4, 3.8)            # Loch in der Front
-CAP_FLANGE = (6.0, 4.6)            # Kragen hinter der Front (hält die Kappe)
-CAP_GAP    = 0.6                   # Luft Kopf -> Front (Tastweg)
-CAP_HEAD_T = 1.3
-CAP_FL_T   = 0.9
+# --- lose Tastenkappen: werden von INNEN eingesetzt (vor dem Display-Modul).
+#     Der Stößel mit dem Symbol schaut vorn 1 mm durch das Loch, der Kragen hinten
+#     liegt an der Wand an, das Modul dahinter hält die Kappen.
+CAP_SHAFT  = (6.2, 3.6)            # Stößel durch die Front (B x H), vorn mit Symbol
+CAP_HOLE   = (6.6, 4.0)            # Loch in der Front (0,2 mm Luft je Seite)
+CAP_FLANGE = (7.6, 5.0)            # Kragen hinter der Front, 0,5 mm Auflage je Seite
+CAP_OUT    = 1.0                   # so weit steht die Taste vorn heraus
+CAP_FL_T   = 1.25                  # Kragen liegt direkt auf dem Taster (0,1 mm Luft)
 CAP_SYM    = ("up", "down", "OK", "menu")
 # Tiefenlage (y): Taster-Oberkante und Platine ergeben sich daraus
 Y_FLANGE0  = WALL_F + 0.15
-Y_KEYTOP   = Y_FLANGE0 + CAP_FL_T + 0.35 + 0.1          # Stößel 0,35 + 0,1 Luft
+Y_KEYTOP   = Y_FLANGE0 + CAP_FL_T + 0.1                 # 0,1 mm Luft bis zum Taster
 Y_PCB      = Y_KEYTOP + KEY_H                           # Vorderseite Modulplatine
 
 # --- ESP32-C3 SuperMini, Stiftleisten nach UNTEN eingelötet (Dupont-Buchsen gesteckt).
@@ -176,8 +176,8 @@ def text_polys(txt, x, z, size, family="DejaVu Sans", style="normal"):
 def symbol_polys(sym, x, z, s):
     if sym == "up":   return [_ccw([(x, z + s/2), (x - s/2, z - s/2), (x + s/2, z - s/2)])]
     if sym == "down": return [_ccw([(x, z - s/2), (x + s/2, z + s/2), (x - s/2, z + s/2)])]
-    if sym == "menu": return [_ccw([(x - s/2, z + d - 0.3), (x + s/2, z + d - 0.3),
-                                    (x + s/2, z + d + 0.3), (x - s/2, z + d + 0.3)]) for d in (-s/2.6, 0, s/2.6)]
+    if sym == "menu": return [_ccw([(x - s/2, z + d - 0.25), (x + s/2, z + d - 0.25),     # nach dem Verdicken
+                                    (x + s/2, z + d + 0.25), (x - s/2, z + d + 0.25)]) for d in (-1.2, 0, 1.2)]  # 0,45 mm Abstand
     return text_polys(sym, x, z, s * 1.2)
 
 def badge_polys():
@@ -271,6 +271,9 @@ def make_shell():
     for i in range(4):
         kx, kz = key_pos(i)
         shell = shell - rrect(kx, kz, CAP_HOLE[0], CAP_HOLE[1], 0.8, -1, WALL_F + 1)
+        # 0,4-mm-Fase vorn: gleicht die breitgedrückte erste Schicht aus (Front liegt auf dem Bett)
+        shell = shell - Manifold.batch_hull([rrect(kx, kz, CAP_HOLE[0] + 0.8, CAP_HOLE[1] + 0.8, 1.2, -0.5, 0.0),
+                                             rrect(kx, kz, CAP_HOLE[0], CAP_HOLE[1], 0.8, 0.4, 0.41)])
 
     # --- Schraubsäulen für das Modul (M2 x 6 durch die Befestigungslöcher)
     for sx in (-1, 1):
@@ -369,23 +372,26 @@ def make_cover():
 
 # ====================================================================== TASTENKAPPEN
 def make_cap(i, laid_flat=True):
-    """Kappe in Einbaulage (Kopf vorn) bzw. flach zum Drucken (Kopf unten)."""
+    """Tastenkappe in Einbaulage: Stößel vorn (y < 0 steht heraus), Kragen hinter der Front."""
     kx, kz = key_pos(i)
-    y_head0 = -CAP_GAP - CAP_HEAD_T
-    head = rrect(kx, kz, CAP_HEAD[0], CAP_HEAD[1], 1.3, y_head0, -CAP_GAP)
-    shaft = rrect(kx, kz, CAP_SHAFT[0], CAP_SHAFT[1], 0.7, -CAP_GAP - 0.01, Y_FLANGE0 + 0.01)
-    flange = rrect(kx, kz, CAP_FLANGE[0], CAP_FLANGE[1], 0.9, Y_FLANGE0, Y_FLANGE0 + CAP_FL_T)
-    nub = cyl_y(kx, kz, 1.0, Y_FLANGE0 + CAP_FL_T - 0.01, Y_FLANGE0 + CAP_FL_T + 0.35, 24)
-    cap = head + shaft + flange + nub
+    y_face = -CAP_OUT
+    shaft = rrect(kx, kz, CAP_SHAFT[0], CAP_SHAFT[1], 0.9, y_face, Y_FLANGE0 + 0.01)
+    flange = rrect(kx, kz, CAP_FLANGE[0], CAP_FLANGE[1], 1.0, Y_FLANGE0, Y_FLANGE0 + CAP_FL_T)
+    # Kragen an den Schraubsäulen des Moduls freischneiden (0,3 mm Luft)
+    for sx in (-1, 1):
+        for sz in (-1, 1):
+            flange = flange - cyl_y(MOD_CX + sx * MOD_HOLES[0], MOD_CZ + sz * MOD_HOLES[1], POST_D / 2 + 0.3,
+                                    Y_FLANGE0 - 1, Y_FLANGE0 + CAP_FL_T + 1)
+    cap = shaft + flange
     sym = symbol_polys(CAP_SYM[i], kx, kz, 2.6)
-    cap = cap - prism_xz(sym, y_head0 - 1, y_head0 + INLAY_D, FillRule.EvenOdd, multi=True, grow=INLAY_GROW)
+    cap = cap - prism_xz(sym, y_face - 1, y_face + INLAY_D, FillRule.EvenOdd, multi=True, grow=INLAY_GROW)
     return cap
 
 def make_cap_symbol(i):
-    """Farbige Einlage für das Tastensymbol (bündig mit dem Kopf)."""
+    """Farbige Einlage für das Tastensymbol (bündig mit der Stirnfläche)."""
     kx, kz = key_pos(i)
-    y_head0 = -CAP_GAP - CAP_HEAD_T
-    return prism_xz(symbol_polys(CAP_SYM[i], kx, kz, 2.6), y_head0, y_head0 + INLAY_D, FillRule.EvenOdd, multi=True,
+    y_face = -CAP_OUT
+    return prism_xz(symbol_polys(CAP_SYM[i], kx, kz, 2.6), y_face, y_face + INLAY_D, FillRule.EvenOdd, multi=True,
                     grow=INLAY_GROW)
 
 # ====================================================================== EXPORT
@@ -405,7 +411,7 @@ def write_3mf(path, objects):
         comp_ids = []
         cfg_parts = []
         for pname, mesh, ext in parts:
-            v = "".join(f'<vertex x="{a:.4f}" y="{b:.4f}" z="{c:.4f}"/>' for a, b, c in mesh.vertices)
+            v = "".join(f'<vertex x="{a:.6f}" y="{b:.6f}" z="{c:.6f}"/>' for a, b, c in mesh.vertices)
             t = "".join(f'<triangle v1="{a}" v2="{b}" v3="{c}"/>' for a, b, c in mesh.faces)
             res.append(f'<object id="{oid}" type="model" name={quoteattr(pname)}><mesh><vertices>{v}</vertices>'
                        f'<triangles>{t}</triangles></mesh></object>')
@@ -462,8 +468,8 @@ if __name__ == "__main__":
     c, = place([tc], R(math.radians(-90), [1, 0, 0]), np.array([0, s.bounds[1][1] + 6, 0]))
     kp, kc = [], []
     for i in range(4):
-        k, ksym = place([to_trimesh(caps[i]), to_trimesh(syms[i])], R(math.radians(90), [1, 0, 0]),
-                        np.array([i * 9.0, c.bounds[1][1] + 6, 0]))      # Kopf (vorn) nach unten
+        k, ksym = place([to_trimesh(caps[i]), to_trimesh(syms[i])], R(math.radians(-90), [1, 0, 0]),
+                        np.array([i * 10.0, c.bounds[1][1] + 6, 0]))     # Kragen unten, Symbol oben -> kein Überhang
         kp.append(k); kc.append(ksym)
     s.export("RetroRadio_Schale.stl"); sb.export("RetroRadio_Schale_Schriftzug.stl"); c.export("RetroRadio_Rueckwand.stl")
     trimesh.util.concatenate(kp).export("RetroRadio_Tastenkappen.stl")
