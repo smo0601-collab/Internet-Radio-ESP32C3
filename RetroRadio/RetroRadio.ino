@@ -231,11 +231,11 @@ volatile PlayState playState = PS_STOPPED;
 volatile int32_t lvlPeak = 0;      // Spitzenpegel seit der letzten Abfrage, 0..32767
 volatile uint32_t lvlSum = 0;      // Summe |Abtastwert| seit der letzten Abfrage (VU-Meter, Mittelwert)
 volatile uint32_t lvlCnt = 0;
-static inline void lvlAdd(int32_t a) {   // a = 0..32767
-  uint32_t c = lvlCnt + 1, sm = lvlSum + (uint32_t)a;
-  if (c >= 65536) { c >>= 1; sm >>= 1; }  // bei langsamer Anzeige nicht überlaufen
-  lvlSum = sm; lvlCnt = c;
-}
+// Makro statt Funktion: eine Funktion hier oben würde die automatisch erzeugten Prototypen der
+// Arduino-IDE vor die Typdefinitionen (Key, KeyEvent) setzen.
+#define lvlAdd(a) do { uint32_t c_ = lvlCnt + 1, s_ = lvlSum + (uint32_t)(a);              \
+                       if (c_ >= 65536) { c_ >>= 1; s_ >>= 1; }  /* nicht überlaufen */  \
+                       lvlSum = s_; lvlCnt = c_; } while (0)
 int8_t   scopeBuf[256];            // jeder 3. Abtastwert (Oszilloskop)
 volatile uint8_t scopePos = 0;
 uint8_t  specBar[16], specPk[16];  // echtes Spektrum 0..255 (nur S3)
@@ -545,8 +545,8 @@ static void cpuStatsUpdate() {
     }
     for (int a = 0; a < un; a++)                      // absteigend sortieren
       for (int b = a + 1; b < un; b++) if (u[b].pct > u[a].pct) { U x = u[a]; u[a] = u[b]; u[b] = x; }
-    String l = "Kern0 " + String(100 - min(idle[0], 100u)) + " %";
-    if (portNUM_PROCESSORS > 1) l += ", Kern1 " + String(100 - min(idle[1], 100u)) + " %";
+    String l = "Kern0 " + String(100 - min(idle[0], (uint32_t)100)) + " %";
+    if (portNUM_PROCESSORS > 1) l += ", Kern1 " + String(100 - min(idle[1], (uint32_t)100)) + " %";
     l += " |";
     for (int a = 0; a < un && a < 6; a++) { l += ' '; l += u[a].nm; l += ' '; l += String(u[a].pct); l += '%'; }
     cpuLine = l;
