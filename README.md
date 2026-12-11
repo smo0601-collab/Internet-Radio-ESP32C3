@@ -89,17 +89,26 @@ MAX98357A: **GAIN** und **SD** nicht belegen (9 dB, Mono-Mix). Lautsprecher-Litz
 
 ## Steckplan ESP32-S3 SuperMini
 
-Am S3 liegen die OLED-Leitungen samt Tasten in **derselben Reihenfolge** wie am Display-Modul. Ein gerades 8er-Dupont-Flachband passt also direkt:
+![Verdrahtung ESP32-S3](docs/Verdrahtung_ESP32-S3.png)
 
-| ESP32-S3, Leiste mit 5V/GND/3V3 (USB oben) | 5V | GND | 3V3 | 13 | 12 | 11 | 10 | 9 | 8 |
-|---|---|---|---|---|---|---|---|---|---|
-| **an** | Verstärker VIN | OLED GND (+ Verstärker GND über Y-Kabel) | OLED VCC | SCL | SDA | K1 (≡ Menü) | K2 (OK) | K3 (▼) | K4 (▲) |
+Blick auf die Bauteilseite, USB-C oben. Links liegen **5V, GND, 3V3, 1–6**, rechts **TX, RX, 13–7**. Es gibt S3-SuperMini-Boards mit anderer Leistenreihenfolge. Steck deshalb immer nach den Nummern auf dem Aufdruck, nicht nach der Position.
 
-| ESP32-S3, Leiste mit TX/RX | TX | RX | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
-|---|---|---|---|---|---|---|---|---|---|
-| **an** | – | – | – | – | – | – | Verstärker LRC | BCLK | DIN |
+| ESP32-S3 | an |
+|---|---|
+| 5V | Verstärker VIN |
+| GND | OLED GND **und** Verstärker GND (Y-Kabel, der S3 hat nur einen GND-Pin) |
+| 3V3 | OLED VCC |
+| 13 | OLED SCL |
+| 12 | OLED SDA |
+| 11 | K1 (≡ Menü, unterste Taste) |
+| 10 | K2 (OK) |
+| 9 | K3 (▼) |
+| 8 | K4 (▲, oberste Taste) |
+| 5 | Verstärker LRC |
+| 6 | Verstärker BCLK |
+| 7 | Verstärker DIN |
 
-Frei bleiben GPIO 0 (BOOT-Taste), 3, 45 und 46 (Boot-Pins), 19/20 (USB) und 48 (LED). Prüf bitte am Aufdruck deines Boards, ob die Reihenfolge der Leisten so stimmt. Falls nicht, nach den Nummern stecken. Die Tastenzuordnung steht im Sketch in `KEY_PINS` (für den S3: `{ 8, 9, 10, 11 }` = ▲, ▼, OK, ≡).
+Am Verstärker bleiben GAIN und SD frei. Ebenfalls frei bleiben GPIO 0 (BOOT-Taste), 3, 45 und 46 (Boot-Pins), 19/20 (USB) und 48 (LED). Die Tastenzuordnung steht im Sketch in `KEY_PINS` (für den S3: `{ 8, 9, 10, 11 }` = ▲, ▼, OK, ≡).
 
 **Arduino IDE für den S3:** Board **ESP32S3 Dev Module**, USB CDC On Boot **Enabled**, Flash Size **4MB**, PSRAM **QSPI PSRAM** (nicht OPI!), Partition Scheme **Minimal SPIFFS (1.9MB APP with OTA/128KB SPIFFS)**, CPU Frequency 240 MHz. Bibliothek: die gepatchte **ESP32-audioI2S** aus dem Release (`RetroRadio_<Version>_S3_Bibliothek_ESP32-audioI2S.zip`, über *Sketch → Bibliothek einbinden → .ZIP-Bibliothek hinzufügen*) oder das Original von GitHub, dann aber `tools/patch_audioi2s.sh` darauf anwenden. Sonst ist die Firmware zu groß. U8g2 wie beim C3.
 

@@ -101,13 +101,15 @@
 //   BOOT-Taste und blaue LED funktionieren weiter.
 #if RR_S3
 // ESP32-S3 SuperMini (Stiftleisten, USB oben):
-//   Leiste A:  5V  GND 3V3  13  12  11  10   9   8
-//              |   |   |    |   |   |   |   |   |
-//            AMP  ---- OLED-Modul der Reihe nach: GND VCC SCL SDA K1 K2 K3 K4
-//            VIN       (ein gerades 8er-Dupont-Kabel)
-//   Leiste B:  TX  RX   1   2   3   4   5   6   7
-//                                       |   |   |
-//                                      LRC BCLK DIN  (MAX98357A)
+//   Bauteilseite, USB-C oben (Aufdruck des verwendeten Boards):
+//   links:   5V  GND 3V3   1   2   3   4   5   6
+//            |   |   |                     |   |
+//          AMP VIN |  OLED VCC            LRC BCLK (MAX98357A)
+//          GND: OLED + AMP (Y-Kabel)
+//   rechts:  TX  RX  13  12  11  10   9   8   7
+//                    |   |   |   |   |   |   |
+//                   SCL SDA  K1  K2  K3  K4  DIN (MAX98357A)
+//   Andere S3-SuperMini-Varianten haben eine andere Leistenreihenfolge: nach den Nummern stecken.
 // GPIO 0 (BOOT), 3, 45, 46 (Strapping), 19/20 (USB) und 48 (RGB-LED) bleiben frei.
 #define PIN_I2C_SDA    12
 #define PIN_I2C_SCL    13
