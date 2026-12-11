@@ -66,7 +66,7 @@
 #include <ArduinoOTA.h>
 #include <LittleFS.h>
 #include <vector>
-#define FW_VERSION "2.0.3"
+#define FW_VERSION "2.0.4"
 #include "webui.h"
 
 // ---- Zielchip: ESP32-C3 (ESP8266Audio, nur MP3/http) oder ESP32-S3 mit PSRAM
@@ -1184,8 +1184,12 @@ static void audioTask(void *) {
     bool release = false;
     // Bei gut gefülltem Puffer nur alle 10 ms nachladen: jede Runde liest/entschlüsselt sonst
     // ein paar hundert Byte und verdrängt Daten des Decoders aus dem gemeinsamen Cache.
+    // Beim Spielen höchstens alle 5 ms (Puffer unter 40 %) bzw. 10 ms nachladen. loop() liest alles,
+    // was im Socket liegt; 2.0.3 lief bei Live-Streams (Puffer bleibt niedrig) 1000-mal pro Sekunde
+    // und brauchte dafür ~30 % eines Kerns.
     TickType_t wait = !audio->isRunning() ? pdMS_TO_TICKS(20)
-                    : (playState == PS_PLAYING && bufPct > 40) ? pdMS_TO_TICKS(10) : 0;
+                    : playState != PS_PLAYING ? 0
+                    : bufPct > 40 ? pdMS_TO_TICKS(10) : pdMS_TO_TICKS(5);
     while (xQueueReceive(audioQ, &c, wait) == pdTRUE) {
       wait = 0;
       if (c.type == CMD_VOL)  audio->setVolume(c.arg);
