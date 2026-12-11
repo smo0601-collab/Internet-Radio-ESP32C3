@@ -9,6 +9,7 @@
 #   RetroRadio_<Version>_komplett.zip          Projekt (Sketch, Gehäuse, Doku)
 #   RetroRadio_Gehaeuse.3mf, RetroRadio_Anleitung.pdf
 #   RetroRadio_<Version>_debug.elf             Programm mit Symbolen (Absturzanalyse)
+#   dieselben drei Dateien mit "_S3" für den ESP32-S3 SuperMini (ESP32-audioI2S, PSRAM)
 # Text des Releases: releases/<Version>/LIESMICH.md (falls vorhanden).
 # Manuell mit "ref" lässt sich ein älterer Stand neu bauen (z. B. um dessen .elf zu erhalten).
 # Gibt es das Release schon, werden nur die Dateien und der Text aktualisiert.
@@ -36,6 +37,9 @@ permissions:
 env:
   ESP32_CORE: "3.3.12"
   FQBN: "esp32:esp32:esp32c3:CDCOnBoot=cdc,PartitionScheme=min_spiffs,CPUFreq=160"
+  FQBN_S3: "esp32:esp32:esp32s3:CDCOnBoot=cdc,PartitionScheme=min_spiffs,PSRAM=enabled,FlashSize=4M,FlashMode=qio,CPUFreq=240"
+  # ESP32-audioI2S (schreibfaul1) in genau dieser Fassung (4.0.1, 10.12.2026)
+  AUDIOI2S_COMMIT: "11845d1"
   ESP32_INDEX: "https://espressif.github.io/arduino-esp32/package_esp32_index.json"
 
 jobs:
@@ -61,13 +65,22 @@ jobs:
           arduino-cli core install "esp32:esp32@${ESP32_CORE}" --additional-urls "$ESP32_INDEX"
           arduino-cli lib update-index
           arduino-cli lib install "ESP8266Audio" "U8g2"
+          mkdir -p "$HOME/Arduino/libraries"
+          git clone -q https://github.com/schreibfaul1/ESP32-audioI2S "$HOME/Arduino/libraries/ESP32-audioI2S"
+          git -C "$HOME/Arduino/libraries/ESP32-audioI2S" checkout -q "$AUDIOI2S_COMMIT"
           arduino-cli lib list
 
-      - name: Kompilieren
+      - name: Kompilieren (ESP32-C3)
         run: |
           arduino-cli compile -b "$FQBN" --additional-urls "$ESP32_INDEX" \
             --warnings default --output-dir build RetroRadio
           ls -la build
+
+      - name: Kompilieren (ESP32-S3)
+        run: |
+          arduino-cli compile -b "$FQBN_S3" --additional-urls "$ESP32_INDEX" \
+            --warnings default --output-dir build_s3 RetroRadio
+          ls -la build_s3
 
       - name: Dateien zusammenstellen
         env:
@@ -77,6 +90,9 @@ jobs:
           cp build/RetroRadio.ino.bin        "dist/RetroRadio_${VER}_update.bin"
           cp build/RetroRadio.ino.merged.bin "dist/RetroRadio_${VER}_erstinstallation.bin"
           cp build/RetroRadio.ino.elf        "dist/RetroRadio_${VER}_debug.elf"   # Symbole für Absturzanalyse
+          cp build_s3/RetroRadio.ino.bin        "dist/RetroRadio_${VER}_S3_update.bin"
+          cp build_s3/RetroRadio.ino.merged.bin "dist/RetroRadio_${VER}_S3_erstinstallation.bin"
+          cp build_s3/RetroRadio.ino.elf        "dist/RetroRadio_${VER}_S3_debug.elf"
           cp gehaeuse/RetroRadio_Gehaeuse.3mf dist/
           cp docs/RetroRadio_Anleitung.pdf    dist/
           git archive --format=zip --prefix="RetroRadio_${VER}/" -o "dist/RetroRadio_${VER}_komplett.zip" HEAD
@@ -88,6 +104,7 @@ jobs:
           path: dist/*
 
       - name: Release anlegen oder aktualisieren
+        if: github.ref == 'refs/heads/main'          # Testbauten auf anderen Zweigen: nur Artefakte
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VER: ${{ steps.ver.outputs.ver }}

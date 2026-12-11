@@ -17,7 +17,10 @@
 
   Hinweis: Die bekannte Bibliothek "ESP32-audioI2S" läuft NICHT auf dem
   ESP32-C3 (Single-Core). Deshalb wird hier ESP8266Audio (Helix-MP3) benutzt.
-  Es werden nur MP3-Streams über http:// unterstützt (kein https, kein AAC).
+  ESP32-C3: nur MP3-Streams über http:// (kein https, kein AAC).
+  ESP32-S3 (mit PSRAM): MP3, AAC/AAC+, FLAC, Opus, Vorbis über http und https,
+  Playlisten (.m3u/.pls/.m3u8). Board „ESP32S3 Dev Module“, PSRAM „QSPI PSRAM“,
+  Bibliothek ESP32-audioI2S statt ESP8266Audio.
 
   Bedienung (4 Tasten am Modul, von oben nach unten):  [^]  [v]  [#]  [*]
     Radio-Anzeige:  ^/v  Lautstärke +/-   (gedrückt halten = schnell)
@@ -63,12 +66,22 @@
 #include <ArduinoOTA.h>
 #include <LittleFS.h>
 #include <vector>
-#define FW_VERSION "1.10.2"
+#define FW_VERSION "2.0.0"
 #include "webui.h"
 
+// ---- Zielchip: ESP32-C3 (ESP8266Audio, nur MP3/http) oder ESP32-S3 mit PSRAM
+//      (ESP32-audioI2S: https, Playlisten, MP3/AAC/FLAC/Opus/Vorbis, großer Puffer im PSRAM)
+#if CONFIG_IDF_TARGET_ESP32S3
+#define RR_S3   1
+#define RR_CHIP "ESP32-S3"
+#include "Audio.h"                // ESP32-audioI2S (schreibfaul1)
+#else
+#define RR_S3   0
+#define RR_CHIP "ESP32-C3"
 #include "AudioFileSourceICYStream.h"
 #include "AudioGeneratorMP3a.h"   // Helix-MP3-Decoder (schneller als libmad)
 #include "AudioOutputI2S.h"
+#endif
 
 
 // =========================== PINBELEGUNG ===================================
@@ -86,8 +99,22 @@
 // - MAX98357A: LRC/BCLK/DIN liegen nebeneinander wie am Verstärker (3er-Block)
 // - Die Strapping-Pins 2, 8 und 9 bleiben frei -> sicheres Booten,
 //   BOOT-Taste und blaue LED funktionieren weiter.
+#if RR_S3
+// ESP32-S3 SuperMini (Stiftleisten, USB oben):
+//   Leiste A:  5V  GND 3V3  13  12  11  10   9   8
+//              |   |   |    |   |   |   |   |   |
+//            AMP  ---- OLED-Modul der Reihe nach: GND VCC SCL SDA K1 K2 K3 K4
+//            VIN       (ein gerades 8er-Dupont-Kabel)
+//   Leiste B:  TX  RX   1   2   3   4   5   6   7
+//                                       |   |   |
+//                                      LRC BCLK DIN  (MAX98357A)
+// GPIO 0 (BOOT), 3, 45, 46 (Strapping), 19/20 (USB) und 48 (RGB-LED) bleiben frei.
+#define PIN_I2C_SDA    12
+#define PIN_I2C_SCL    13
+#else
 #define PIN_I2C_SDA    3
 #define PIN_I2C_SCL    4
+#endif
 
 #define PIN_I2S_LRC    5   // MAX98357A  LRC
 #define PIN_I2S_BCLK   6   // MAX98357A  BCLK
@@ -103,7 +130,12 @@
 // Intern heißen ^/v K_LEFT/K_RIGHT (= hoch/runter in Listen).
 // Am Radio gemessen (Taste von oben -> GPIO): 1. -> 20, 2. -> 10, 3. -> 0, 4. -> 1.
 // Ist die Reihenfolge bei einem anderen Modul vertauscht, nur diese Zeile anpassen.
+#if RR_S3
+// K4 ist beim Modul die oberste Taste: K4 -> 8 (^), K3 -> 9 (v), K2 -> 10 (OK), K1 -> 11 (MENÜ)
+const uint8_t KEY_PINS[4] = { 8, 9, 10, 11 };   // ^, v, OK, MENÜ
+#else
 const uint8_t KEY_PINS[4] = { 20, 10, 0, 1 };   // ^, v, OK, MENÜ
+#endif
 #define KEY_ACTIVE_LOW 1   // 1 = Taste zieht nach GND (Standard)
 
 // Nur für KEYS_ANALOG 1:
@@ -193,6 +225,15 @@ volatile uint8_t  bufPct  = 0;      // Füllstand des Stream-Puffers in %
 volatile uint32_t bufSize = 0;      // tatsächliche Puffergröße in Bytes
 volatile bool     audioReqPending = false;   // Senderwechsel/Stopp wartet
 volatile PlayState playState = PS_STOPPED;
+// Messwerte für die Anzeigen (füllt der Audio-Teil, egal welcher Chip)
+volatile int32_t lvlPeak = 0;      // Spitzenpegel seit der letzten Abfrage, 0..32767
+int8_t   scopeBuf[256];            // jeder 3. Abtastwert (Oszilloskop)
+volatile uint8_t scopePos = 0;
+uint8_t  specBar[16], specPk[16];  // echtes Spektrum 0..255 (nur S3)
+volatile uint8_t  specN = 0;
+volatile uint32_t specAt = 0;      // millis() der letzten Spektrum-Daten
+const char *audioCodec = "MP3";    // aktueller Codec (S3: vom Decoder)
+uint32_t    audioRate  = 0;        // Abtastrate in Hz
 
 enum CmdType : uint8_t { CMD_PLAY, CMD_STOP, CMD_VOL, CMD_RELEASE };   // RELEASE: Puffer freigeben (vor Updates)
 struct AudioCmd { CmdType type; int16_t arg; };
@@ -459,7 +500,7 @@ String diagText() {
   String t;
   t.reserve(1200);
 #define add(...) addLine(t, __VA_ARGS__)
-  add("RetroRadio v%s   Laufzeit %s", FW_VERSION, uptimeTxt().c_str());
+  add("RetroRadio v%s (%s)   Laufzeit %s", FW_VERSION, RR_CHIP, uptimeTxt().c_str());
   add("Letzter Start:   %s", bootReason.c_str());
   {
     int m;
@@ -479,12 +520,20 @@ String diagText() {
         WiFi.disconnectReasonName((wifi_err_reason_t)dg.lastWifiReason), dg.lastWifiReason);
   add("Stream:          Empfang %u kbit/s, Puffer %u KB / %u %%, Starts %lu",
       dg.kbps, (unsigned)(bufSize / 1024), (unsigned)bufPct, (unsigned long)dg.starts);
+#if RR_S3
+  add("Format:          %s, %lu Hz   PSRAM frei %u KB von %u KB", audioCodec, (unsigned long)audioRate,
+      ESP.getFreePsram() / 1024, ESP.getPsramSize() / 1024);
+  add("Aussetzer:       Puffer leer %lu  (Netz zu langsam / Funk schwach)", (unsigned long)dg.underruns);
+  add("Fehler:          Sender nicht erreichbar %lu, Stream abgerissen %lu, Decoder %lu",
+      (unsigned long)dg.httpErr, (unsigned long)dg.streamDrops, (unsigned long)dg.decErr);
+#else
   add("Aussetzer:       Puffer leer %lu  (Netz zu langsam / Funk schwach)", (unsigned long)dg.underruns);
   add("                 Ausgabe blockiert %lu, laengste Pause zuletzt %lu ms  (CPU)",
       (unsigned long)dg.gaps, (unsigned long)dg.maxGapMs);
   add("Fehler:          Sender nicht erreichbar %lu, Stream abgerissen %lu, MP3-Fehler %lu",
       (unsigned long)dg.httpErr, (unsigned long)dg.streamDrops, (unsigned long)dg.decErr);
   add("Audio-Last:      %u %%  (ueber 85 %% wird es knapp)", dg.load);
+#endif
   {
     const esp_partition_t *run = esp_ota_get_running_partition(), *nxt = esp_ota_get_next_update_partition(nullptr);
     if (nxt)
@@ -510,6 +559,7 @@ void diagSummary() {
 // ===========================================================================
 //                               AUDIO-TASK
 // ===========================================================================
+#if !RR_S3   // ===================== ESP32-C3: ESP8266Audio =====================
 // I2S-Ausgabe, die nebenbei den Spitzenpegel misst (für VU-Meter und Equalizer)
 // und jeden 3. Abtastwert für das Oszilloskop aufhebt
 // und den 3-Band-Klangregler rechnet (Bass-Kuhschwanz 200 Hz, Mitten-Glocke 1 kHz, Höhen-Kuhschwanz 4 kHz).
@@ -549,9 +599,6 @@ struct Biquad {
 
 class LevelI2S : public AudioOutputI2S {
 public:
-  volatile int32_t peak = 0;
-  int8_t   wave[256];
-  volatile uint8_t wpos = 0;
   uint8_t  dec = 0;
   int      rate = 44100;
   bool     eqOn = false;
@@ -620,7 +667,7 @@ public:
       int32_t a = s[0] < 0 ? -(int32_t)s[0] : s[0];
       int32_t b = s[1] < 0 ? -(int32_t)s[1] : s[1];
       if (b > a) a = b;
-      if (a > peak) peak = a;
+      if (a > lvlPeak) lvlPeak = a;
       if (eqDirty) updateEq();
       if (eqOn) {
         int32_t m = (((int32_t)s[0] + s[1]) * pre) >> 1;     // Mono, Q8
@@ -636,7 +683,7 @@ public:
     bool ok = AudioOutputI2S::ConsumeSample(out);
     if (ok) {
       pending = false;
-      if (++dec >= 3) { dec = 0; wave[wpos++] = (int8_t)((((int32_t)out[0] + out[1]) / 2) >> 8); }
+      if (++dec >= 3) { dec = 0; scopeBuf[scopePos++] = (int8_t)((((int32_t)out[0] + out[1]) / 2) >> 8); }
     }
     return ok;
   }
@@ -727,6 +774,8 @@ static float volToGain(int v) {
   return f * f * MAX_GAIN;          // quadratisch -> gehörrichtiger
 }
 
+#endif
+
 // ICY-Titel kommen oft als Latin-1. Für U8g2 nach UTF-8 wandeln.
 static void toUtf8(const char *in, char *out, size_t outLen) {
   // gültiges UTF-8?
@@ -756,6 +805,7 @@ static void setTitle(const char *t) {
   xSemaphoreGive(titleMutex);
 }
 
+#if !RR_S3
 static void mdCallback(void *, const char *type, bool, const char *str) {
   if (strcmp(type, "StreamTitle") == 0) setTitle(str);
 }
@@ -929,6 +979,201 @@ static void audioTask(void *) {
     }
   }
 }
+
+#else  // ================= ESP32-S3: ESP32-audioI2S ================
+// Die Bibliothek decodiert in einem eigenen Task (Puffer ~640 KB im PSRAM). Dieser Task hier nimmt
+// nur die Befehle der Bedienung entgegen, ruft audio->loop() auf (liefert die Meldungen aus) und
+// führt die Messwerte für Diagnose und Anzeigen.
+static Audio     *audio = nullptr;
+static uint32_t   s3Bitrate = 0;          // bit/s laut Stream bzw. Decoder
+static uint32_t   s3ConnectAt = 0;        // Zeitpunkt des letzten Verbindungsaufbaus
+
+// Rohdaten vor Lautstärke und Klangregler (32-bit-Abtastwerte, L/R abwechselnd):
+// Spitzenpegel und jeder 3. Wert fürs Oszilloskop. Läuft im Task der Bibliothek.
+void audio_process_raw_samples(int32_t *buff, int16_t n) {
+  static uint8_t dec = 0;
+  int32_t pk = lvlPeak;
+  for (int i = 0; i + 1 < n; i += 2) {
+    int32_t l = buff[i] >> 16, r = buff[i + 1] >> 16;
+    int32_t a = l < 0 ? -l : l, b = r < 0 ? -r : r;
+    if (b > a) a = b;
+    if (a > pk) pk = a;
+    if (++dec >= 3) { dec = 0; scopeBuf[scopePos++] = (int8_t)(((l + r) / 2) >> 8); }
+  }
+  lvlPeak = pk;
+}
+
+static bool s3LogWorthy(const char *m) {
+  if (!m) return false;
+  if (millis() - s3ConnectAt < 6000) return true;            // beim Verbinden alles mitschreiben
+  return strstr(m, "rror") || strstr(m, "ail") || strstr(m, "imeout") || strstr(m, "efused") ||
+         strstr(m, "not ") || strstr(m, "unknown") || strstr(m, "unsupported");
+}
+
+static void s3Info(Audio::msg_t m) {
+  switch (m.e) {
+    case Audio::evt_streamtitle:
+      if (m.msg) setTitle(m.msg);
+      break;
+    case Audio::evt_bitrate:
+      if (m.msg) s3Bitrate = strtoul(m.msg, nullptr, 10);
+      break;
+    case Audio::evt_eof:
+      dlog("[Audio] Stream-Ende: %s", m.msg ? m.msg : "");
+      break;
+    case Audio::evt_spectrum: {
+      size_t n = min((size_t)16, m.vec1.size());
+      for (size_t i = 0; i < n; i++) specBar[i] = (uint8_t)m.vec1[i];
+      for (size_t i = 0; i < n && i < m.vec2.size(); i++) specPk[i] = (uint8_t)m.vec2[i];
+      specN = n;
+      specAt = millis();
+      break;
+    }
+    case Audio::evt_info:
+    case Audio::evt_log:
+      if (s3LogWorthy(m.msg)) {
+        dlog("[Audio] %.150s", m.msg);
+        if (strstr(m.msg, "rror") || strstr(m.msg, "ail")) dg.decErr++;
+      }
+      break;
+    default:
+      break;
+  }
+}
+
+static void applyTone() {
+  audio->settings.FREQ_LS_HZ   = 200;    // gleiche Eckfrequenzen wie beim C3
+  audio->settings.FREQ_PEAK_HZ = 1000;
+  audio->settings.FREQ_HS_HZ   = 4000;
+  audio->setTone(eqGain[0], eqGain[1], eqGain[2]);
+}
+
+static bool s3Open(int idx) {
+  static char url[256];
+  xSemaphoreTake(stMutex, portMAX_DELAY);
+  bool valid = idx >= 0 && idx < (int)stations.size();
+  if (valid) strlcpy(url, stations[idx].url.c_str(), sizeof(url));
+  xSemaphoreGive(stMutex);
+  setTitle("");
+  s3Bitrate = 0;
+  specAt = 0;
+  if (!valid) { playState = PS_ERROR; return false; }
+  playState = PS_CONNECTING;
+  if (WiFi.status() != WL_CONNECTED) { playState = PS_ERROR; return false; }
+  dlog("[Audio] Verbinde: %s", url);
+  s3ConnectAt = millis();
+  if (!audio->connecttohost(url)) {
+    dg.httpErr++;
+    dlog("[Audio] Sender nicht erreichbar, WLAN %d dBm", WiFi.RSSI());
+    playState = PS_ERROR;
+    return false;
+  }
+  playState = PS_BUFFERING;
+  dg.starts++;
+  return true;
+}
+
+static void audioTask(void *) {
+  if (!psramFound())
+    dlog("[Audio] WARNUNG: kein PSRAM! Arduino IDE: Werkzeuge -> PSRAM -> \"QSPI PSRAM\" waehlen");
+  audio = new Audio();
+  Audio::audio_info_callback = s3Info;
+  audio->setPinout(PIN_I2S_BCLK, PIN_I2S_LRC, PIN_I2S_DOUT);
+  audio->setVolumeSteps(VOL_MAX);
+  audio->setVolume(volume);
+  audio->forceMono(true);                          // der MAX98357A gibt ohnehin (L+R)/2 aus
+  audio->setConnectionTimeout(5000, 8000);
+  applyTone();
+  eqDirty = false;
+  dlog("[Audio] ESP32-audioI2S %s, PSRAM %u KB frei", audio->getVersion(), ESP.getFreePsram() / 1024);
+
+  int      want = -1;
+  uint32_t retryAt = 0, winStart = millis(), emptySince = 0;
+  bool     underrunLogged = false;
+
+  for (;;) {
+    AudioCmd c;
+    int  playReq = -2;
+    bool release = false;
+    TickType_t wait = audio->isRunning() ? 0 : pdMS_TO_TICKS(20);
+    while (xQueueReceive(audioQ, &c, wait) == pdTRUE) {
+      wait = 0;
+      if (c.type == CMD_VOL)  audio->setVolume(c.arg);
+      if (c.type == CMD_PLAY) playReq = c.arg;
+      if (c.type == CMD_STOP) playReq = -1;
+      if (c.type == CMD_RELEASE) release = true;
+    }
+    audioReqPending = uxQueueMessagesWaiting(audioQ) > 0;
+    if (eqDirty) { eqDirty = false; applyTone(); }
+    audio->settings.SPECTRUM = (dispStyle == 2);     // FFT nur rechnen, wenn der Equalizer zu sehen ist
+
+    if (release) {                                   // Firmware-Update
+      want = -1;
+      audio->stopSong();
+      playState = PS_STOPPED;
+      bufSize = 0; bufPct = 0;
+      dlog("[Audio] gestoppt fuer Update, freier Heap %u", ESP.getFreeHeap());
+    } else if (playReq == -1) {
+      want = -1;
+      audio->stopSong();
+      playState = PS_STOPPED;
+    } else if (playReq >= 0) {
+      want = playReq;
+      audio->stopSong();
+      if (!s3Open(want)) retryAt = millis() + RETRY_MS;
+    }
+
+    audio->loop();
+    bool run = audio->isRunning();
+    if (run) {
+      uint32_t sz = audio->getInBufferSize(), filled = audio->inBufferFilled();
+      if (sz) { bufSize = sz; bufPct = (uint8_t)((uint64_t)filled * 100 / sz); }
+      if (playState == PS_BUFFERING && (audio->getSampleRate() > 0 || s3Bitrate > 0)) {
+        playState = PS_PLAYING;
+        audioCodec = audio->getCodecname();
+        audioRate  = audio->getSampleRate();
+        dlog("[Audio] laeuft: %s, %lu kbit/s, %lu Hz, Puffer %u KB, PSRAM frei %u KB", audio->getCodecname(),
+             (unsigned long)((s3Bitrate ? s3Bitrate : audio->getBitRate()) / 1000), (unsigned long)audio->getSampleRate(),
+             (unsigned)(sz / 1024), ESP.getFreePsram() / 1024);
+      }
+      if (playState == PS_PLAYING) {                 // Puffer leergelaufen?
+        if (filled < 1024) {
+          if (!emptySince) emptySince = millis();
+          else if (millis() - emptySince > 500 && !underrunLogged) {
+            underrunLogged = true;
+            dg.underruns++;
+            dlog("[Audio] Puffer leer -> Aussetzer Nr. %lu (WLAN %d dBm)", (unsigned long)dg.underruns, WiFi.RSSI());
+          }
+        } else { emptySince = 0; underrunLogged = false; }
+      }
+    } else if (want >= 0 && (playState == PS_PLAYING || playState == PS_BUFFERING)) {
+      dg.streamDrops++;
+      dlog("[Audio] Stream beendet/unterbrochen (WLAN %d dBm)", WiFi.RSSI());
+      playState = PS_ERROR;
+      retryAt = millis() + 1000;
+    }
+    if (!run && want >= 0 && playState == PS_ERROR && (int32_t)(millis() - retryAt) >= 0) {
+      if (!s3Open(want)) retryAt = millis() + RETRY_MS;
+    }
+
+    uint32_t nowMs = millis();
+    dgBeat = nowMs;
+    if (nowMs - winStart >= 5000) {
+      winStart = nowMs;
+      uint32_t br = s3Bitrate ? s3Bitrate : (run ? audio->getBitRate() : 0);
+      dg.kbps = (uint16_t)(br / 1000);
+      dg.load = 0;                                   // Decoder läuft im Task der Bibliothek
+    }
+    if (otaRunning && otaLastMs && nowMs - otaLastMs > 30000) {
+      dlog("[OTA] seit 30 s keine Daten (bei %lu KB) -> Neustart", (unsigned long)(otaBytes / 1024));
+      delay(300);
+      ESP.restart();
+    }
+    vTaskDelay(1);
+  }
+}
+
+#endif
 
 // Vor einem Firmware-Update: Stream stoppen und den Puffer freigeben, damit
 // WLAN und Flash-Schreiben genug Speicher haben. Wartet höchstens 2 s.
@@ -1127,8 +1372,8 @@ static bool drawVolumeBar() {
 // Pegel 0..1 aus dem Audio-Task, mit Rückfall wie bei einem Zeigerinstrument
 static float audioLevel() {
   static float lvl = 0;
-  int32_t p = aOut ? aOut->peak : 0;
-  if (aOut) aOut->peak = 0;
+  int32_t p = lvlPeak;
+  lvlPeak = 0;
   float x = playState == PS_PLAYING ? p / 32768.0f : 0;
   lvl = x > lvl ? x : lvl * 0.88f;
   return lvl;
@@ -1170,6 +1415,16 @@ static void drawVU() {
 // ---- Stil 2: Equalizer-Balken (folgen dem Pegel, jede Frequenzgruppe tanzt etwas anders)
 static void drawEQ() {
   drawNameSmall(8);
+  if (specN && millis() - specAt < 600) {            // echtes Spektrum (ESP32-S3)
+    int n = specN, w = 128 / n;
+    for (int i = 0; i < n; i++) {
+      int x = (128 - n * w) / 2 + i * w, hh = specBar[i] * 38 / 255, py = 50 - specPk[i] * 38 / 255;
+      for (int y = 50; y > 50 - hh; y -= 3) u8g2.drawBox(x, y - 1, w - 2, 2);
+      u8g2.drawHLine(x, py - 1, w - 2);
+    }
+    if (!drawVolumeBar()) drawTitleRow(52, 62);
+    return;
+  }
   const int N = 16;
   static float h[N], pk[N];
   static uint8_t pkHold[N];
@@ -1196,8 +1451,8 @@ static void drawScope() {
   u8g2.drawFrame(0, Y0 - 2, 128, HH + 4);
   for (int x = 8; x < 128; x += 16) u8g2.drawPixel(x, CY);          // Mittellinie gepunktet
   static int8_t buf[256];
-  uint8_t end = aOut ? aOut->wpos : 0;
-  for (int i = 0; i < 256; i++) buf[i] = aOut && playState == PS_PLAYING ? aOut->wave[(uint8_t)(end + i)] : 0;
+  uint8_t end = scopePos;
+  for (int i = 0; i < 256; i++) buf[i] = playState == PS_PLAYING ? scopeBuf[(uint8_t)(end + i)] : 0;
   int start = 0;
   for (int i = 1; i < 120; i++) if (buf[i - 1] < 0 && buf[i] >= 0) { start = i; break; }
   int mx = 1;
@@ -1609,7 +1864,11 @@ static bool parseStations(const String &txt, std::vector<StationEntry> &out, Str
     e.name.trim(); e.url.trim();
     if (!e.name.length()) e.name = "Sender " + String((int)out.size() + 1);
     if (e.name.length() > 40) e.name = e.name.substring(0, 40);
+#if RR_S3
+    if (!e.url.startsWith("http://") && !e.url.startsWith("https://")) { err = e.name + ": URL muss mit http:// oder https:// beginnen"; return false; }
+#else
     if (!e.url.startsWith("http://")) { err = e.name + ": URL muss mit http:// beginnen"; return false; }
+#endif
     if (e.url.length() > 250)        { err = e.name + ": URL zu lang"; return false; }
     if ((int)out.size() >= MAX_STATIONS) { err = "Maximal " + String(MAX_STATIONS) + " Sender"; return false; }
     out.push_back(e);
@@ -1888,6 +2147,12 @@ static void handleStatus() {
   j += ",\"rssi\":"    + String(WiFi.RSSI());
   j += ",\"ip\":\""    + WiFi.localIP().toString() + "\"";
   j += ",\"heap\":"    + String(ESP.getFreeHeap());
+  j += ",\"chip\":\"" RR_CHIP "\"";
+#if RR_S3
+  j += ",\"fmt\":\"MP3, AAC/AAC+, FLAC, Opus, Vorbis &uuml;ber http:// und https://, auch Playlisten (.m3u, .pls, .m3u8)\"";
+#else
+  j += ",\"fmt\":\"Nur MP3-Streams &uuml;ber <b>http://</b> (kein https, kein AAC)\"";
+#endif
   j += ",\"buf\":"     + String((int)bufPct);
   j += ",\"bufkb\":"   + String((int)(bufSize / 1024));
   j += ",\"ver\":\"" FW_VERSION "\"}";
@@ -2399,7 +2664,11 @@ void setup() {
   bool ok = false;
   if (ssid.length()) ok = connectWifi(ssid, prefs.getString("pass", ""), true);
 
+#if RR_S3
+  xTaskCreate(audioTask, "audio", 16384, nullptr, 3, &audioTaskH);   // TLS-Handshake braucht Stack
+#else
   xTaskCreate(audioTask, "audio", 12288, nullptr, 3, &audioTaskH);
+#endif
 
   setupWeb();
   bool bootStandby = prefs.getBool("bootSb", false);
