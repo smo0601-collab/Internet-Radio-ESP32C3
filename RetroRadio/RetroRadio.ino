@@ -66,7 +66,7 @@
 #include <ArduinoOTA.h>
 #include <LittleFS.h>
 #include <vector>
-#define FW_VERSION "2.0.4"
+#define FW_VERSION "2.0.5"
 #include "webui.h"
 
 // ---- Zielchip: ESP32-C3 (ESP8266Audio, nur MP3/http) oder ESP32-S3 mit PSRAM
@@ -276,9 +276,9 @@ int8_t   schedLast = -1;            // zuletzt erkannter Zustand: 0 = An-Zeit, 1
 bool     dispSleep = false;         // Display laut Zeitplan aus
 uint32_t dispWakeUntil = 0;         // per Taste kurz eingeschaltet
 // Anzeige-Stil des Radio-Bildschirms
-#define DISP_N 5
+#define DISP_N 6
 uint8_t  dispStyle = 0;             // 0 Klassisch, 1 VU-Meter, 2 Equalizer, 3 Oszilloskop, 4 Welle
-const char *DISP_NAMES[DISP_N] = { "Klassisch", "VU-Meter", "Equalizer", "Oszilloskop", "Welle" };
+const char *DISP_NAMES[DISP_N] = { "Klassisch", "VU-Meter", "Equalizer", "Oszilloskop", "Welle", "Tropfen" };
 bool standby    = false;
 uint32_t saveAt = 0;
 
@@ -1425,6 +1425,8 @@ static void drawDial(int sel) {
   u8g2.setFont(u8g2_font_4x6_tf);
   u8g2.drawStr(x0 - 2, 63, "MW");
   u8g2.drawStr(x1 - 6, 63, "UKW");
+  char c[12]; snprintf(c, sizeof(c), "%d/%d", sel + 1, NUM_STATIONS);   // Sendernummer
+  u8g2.drawStr(64 - u8g2.getStrWidth(c) / 2, 63, c);
 }
 
 static const char *statusLine() {
@@ -1441,10 +1443,42 @@ static const char *curName() {
   return shown < NUM_STATIONS ? stations[shown].name.c_str() : "-";
 }
 
+// Text der Laufzeile: beim klassischen Stil nur der Titel (der Sendername steht groß darüber),
+// bei den animierten Stilen "Sender · Titel", weil oben die Statuszeile mit Uhr steht.
+static const char *rowText() {
+  if (dispStyle == 0 || pendingStation >= 0 || playState != PS_PLAYING) return statusLine();
+  static char b[220];
+  if (titleCopy[0]) snprintf(b, sizeof(b), "%s \xC2\xB7 %s", curName(), titleCopy);
+  else              strlcpy(b, curName(), sizeof(b));
+  return b;
+}
+
+// Statuszeile für alle Anzeigen: Uhrzeit, Datum, Schlaf-Timer, WLAN-Stärke
+static void drawStatusBar() {
+  static const char *WD[7] = { "So", "Mo", "Di", "Mi", "Do", "Fr", "Sa" };
+  struct tm t;
+  char tb[8] = "--:--", db[12] = "";
+  if (getLocalTime(&t, 0) && t.tm_year >= 120) {
+    snprintf(tb, sizeof(tb), "%02d:%02d", t.tm_hour, t.tm_min);
+    snprintf(db, sizeof(db), "%s %02d.%02d.", WD[t.tm_wday % 7], t.tm_mday, t.tm_mon + 1);
+  }
+  u8g2.setFont(u8g2_font_6x10_tf);
+  u8g2.drawStr(0, 8, tb);
+  u8g2.setFont(u8g2_font_5x8_tf);
+  u8g2.drawStr(36, 8, db);
+  if (sleepAt) { u8g2.setFont(u8g2_font_4x6_tf); u8g2.drawStr(86, 7, "Zz"); }
+  if (WiFi.status() == WL_CONNECTED) {                 // Signal in dBm klein neben den Balken
+    char r[6]; snprintf(r, sizeof(r), "%d", WiFi.RSSI());
+    u8g2.setFont(u8g2_font_4x6_tf);
+    u8g2.drawStr(114 - u8g2.getStrWidth(r), 7, r);
+  }
+  drawWifiIcon(116, 9);
+}
+
 // Lauftext-Zeile (nutzt scrollX aus loop())
 static void drawTitleRow(int yTop, int yBase) {
   u8g2.setFont(u8g2_font_6x10_tf);
-  const char *line = statusLine();
+  const char *line = rowText();
   int tw = u8g2.getUTF8Width(line);
   u8g2.setClipWindow(0, yTop, 127, yBase + 2);
   if (tw <= 128) u8g2.drawUTF8((128 - tw) / 2, yBase, line);
@@ -1484,7 +1518,7 @@ static float audioLevel() {
 
 // ---- Stil 1: analoges VU-Meter
 static void drawVU() {
-  drawNameSmall(8);
+  drawStatusBar();
   static float needle = 0;
   audioLevel();                                                    // Spitzenwert zurücksetzen
   // Wie ein echtes VU-Meter: Mittelwert statt Spitze. Spitzen von Radiomusik liegen fast immer
@@ -1510,7 +1544,9 @@ static void drawVU() {
       u8g2.drawStr(lx - u8g2.getStrWidth(LBL[i]) / 2, ly + 3, LBL[i]);
     }
   }
-  u8g2.drawStr(4, 60, "dB");
+  u8g2.setClipWindow(2, 54, 52, 62);                 // Sendername klein unten links
+  u8g2.drawUTF8(3, 61, curName());
+  u8g2.setMaxClipWindow();
   u8g2.setFont(u8g2_font_6x10_tf);
   u8g2.drawStr(57, 54, "VU");
   float a = (-48 + needle * 96) * PI / 180;
@@ -1522,7 +1558,7 @@ static void drawVU() {
 
 // ---- Stil 2: Equalizer-Balken (folgen dem Pegel, jede Frequenzgruppe tanzt etwas anders)
 static void drawEQ() {
-  drawNameSmall(8);
+  drawStatusBar();
   if (specN && millis() - specAt < 600) {            // echtes Spektrum (ESP32-S3)
     int n = specN, w = 128 / n;
     for (int i = 0; i < n; i++) {
@@ -1554,7 +1590,7 @@ static void drawEQ() {
 
 // ---- Stil 3: Oszilloskop (echte Wellenform, Triggerung auf steigenden Nulldurchgang)
 static void drawScope() {
-  drawNameSmall(8);
+  drawStatusBar();
   const int Y0 = 13, HH = 38, CY = Y0 + HH / 2;
   u8g2.drawFrame(0, Y0 - 2, 128, HH + 4);
   for (int x = 8; x < 128; x += 16) u8g2.drawPixel(x, CY);          // Mittellinie gepunktet
@@ -1580,7 +1616,7 @@ static void drawScope() {
 
 // ---- Stil 4: Welle (drei Sinuskurven, Höhe und Tempo folgen dem Pegel)
 static void drawWave() {
-  drawNameSmall(8);
+  drawStatusBar();
   static float ph1 = 0, ph2 = 0, ph3 = 0, amp = 0;
   float l = audioLevel();
   float v = l > 0.0001f ? constrain((20.0f * log10f(l) + 36.0f) / 36.0f, 0.0f, 1.0f) : 0;
@@ -1602,6 +1638,93 @@ static void drawWave() {
   if (!drawVolumeBar()) drawTitleRow(52, 62);
 }
 
+
+// ---- Stil 5: Tropfen. Bei kräftigen Stellen der Musik (Schlag) fällt ein Wassertropfen, beim
+// Aufprall spritzt es und Ringwellen laufen über die Wasserfläche; die Oberfläche wogt mit dem Pegel.
+static void drawDrop() {
+  drawStatusBar();
+  const int WY = 40;                                   // Wasserlinie
+  struct Ring { float x; uint32_t t0; float s; };
+  struct Spark { float x, y, vx, vy; };
+  static Ring ring[5]; static int nRing = 0;
+  static Spark sp[10]; static int nSp = 0;
+  static float dx = 64, dy = -10, dv = 0; static bool falling = false;
+  static float avg = 0.1f, amp = 0, ph = 0; static uint32_t lastDrop = 0, lastMs = 0;
+  uint32_t now = millis();
+  float dt = lastMs ? constrain((now - lastMs) / 1000.0f, 0.01f, 0.2f) : 0.07f;
+  lastMs = now;
+  float l = audioLevel();
+  float v = l > 0.0001f ? constrain((20.0f * log10f(l) + 36.0f) / 36.0f, 0.0f, 1.0f) : 0;
+  avg += (v - avg) * 0.05f;
+  amp += (v - amp) * 0.3f;
+  ph += dt * (3.0f + amp * 6.0f);
+  // neuer Tropfen: bei einem Schlag (Pegel deutlich über dem Mittel) oder spätestens nach 3 s
+  bool beat = playState == PS_PLAYING && v > avg * 1.15f + 0.04f && now - lastDrop > 700;
+  if (!falling && (beat || (playState == PS_PLAYING && now - lastDrop > 3000))) {
+    falling = true; dx = 20 + esp_random() % 88; dy = 11; dv = 20; lastDrop = now;
+  }
+  if (falling) {
+    dv += 260.0f * dt; dy += dv * dt;
+    if (dy >= WY) {                                    // Aufprall
+      falling = false;
+      if (nRing == 5) { for (int i = 1; i < 5; i++) ring[i - 1] = ring[i]; nRing = 4; }
+      ring[nRing++] = { dx, now, 0.5f + amp };
+      for (int i = 0; i < 6 && nSp < 10; i++) {
+        float a = (-150 + i * 24 + (int)(esp_random() % 10)) * PI / 180;
+        float sp0 = 28 + amp * 30 + esp_random() % 12;
+        sp[nSp++] = { dx, (float)WY - 1, cosf(a) * sp0 * 0.6f, sinf(a) * sp0 };
+      }
+    } else {                                           // Tropfenform: Kreis mit Spitze oben
+      int x = (int)dx, y = (int)dy;
+      u8g2.drawDisc(x, y, 2);
+      u8g2.drawTriangle(x - 2, y - 1, x + 2, y - 1, x, y - 6);
+    }
+  }
+  // Spritzer
+  for (int i = 0; i < nSp; ) {
+    sp[i].vy += 220.0f * dt; sp[i].x += sp[i].vx * dt; sp[i].y += sp[i].vy * dt;
+    if (sp[i].y > WY) { sp[i] = sp[--nSp]; continue; }
+    u8g2.drawPixel((int)sp[i].x, (int)sp[i].y);
+    i++;
+  }
+  // Wasseroberfläche: Grundwelle nach Pegel plus Ausschlag an den Ringfronten
+  int py = WY;
+  for (int x = 0; x < 128; x += 2) {
+    float y = WY + sinf(x * 0.09f + ph) * (0.5f + amp * 2.0f) + sinf(x * 0.23f - ph * 1.7f) * amp;
+    for (int k = 0; k < nRing; k++) {
+      float age = (now - ring[k].t0) / 1000.0f, r = age * 38.0f, d = fabsf(x - ring[k].x) - r;
+      if (fabsf(d) < 6) y -= cosf(d * 0.52f) * 2.5f * ring[k].s * max(0.0f, 1.0f - age / 1.6f);
+    }
+    int yi = (int)lrintf(y);
+    if (x) u8g2.drawLine(x - 2, py, x, yi);
+    py = yi;
+  }
+  // Ringwellen (in Draufsicht flache Ellipsen um den Aufprallpunkt) und Schallbögen darüber
+  for (int k = 0; k < nRing; ) {
+    float age = (now - ring[k].t0) / 1000.0f;
+    if (age > 1.6f) { ring[k] = ring[--nRing]; continue; }
+    int r = (int)(age * 38.0f) + 2, x = (int)ring[k].x;
+    bool solid = age < 0.8f;
+    for (int a = 0; a < 360; a += solid ? 6 : 12) {    // ältere Ringe gestrichelt
+      float rad = a * PI / 180;
+      int ex = x + (int)(r * cosf(rad)), ey = WY + 4 + (int)(r * 0.22f * sinf(rad));
+      if (ey > WY + 1 && ey < 51 && ex >= 0 && ex < 128) u8g2.drawPixel(ex, ey);
+    }
+    if (age < 0.6f) {                                  // Schallwellen: Bögen über dem Aufprall
+      for (int j = 0; j < 2; j++) {
+        int rr = (int)(age * 45.0f) + 4 + j * 6;
+        for (int a = 200; a <= 340; a += 8) {
+          float rad = a * PI / 180;
+          int ex = x + (int)(rr * cosf(rad)), ey = WY - 2 + (int)(rr * 0.8f * sinf(rad));
+          if (ey > 11 && ey < WY - 1 && ex >= 0 && ex < 128) u8g2.drawPixel(ex, ey);
+        }
+      }
+    }
+    k++;
+  }
+  if (!drawVolumeBar()) drawTitleRow(52, 62);
+}
+
 static void drawClassic();
 static void drawRadio() {
   if (pendingStation >= 0 || dispStyle == 0) { drawClassic(); return; }   // beim Senderwechsel immer die Skala
@@ -1609,7 +1732,8 @@ static void drawRadio() {
     case 1: drawVU(); break;
     case 2: drawEQ(); break;
     case 3: drawScope(); break;
-    default: drawWave(); break;
+    case 4: drawWave(); break;
+    default: drawDrop(); break;
   }
 }
 
@@ -1620,24 +1744,8 @@ static void setDispStyle(int s) {
 }
 
 static void drawClassic() {
-  char hdr[24];
   int shown = pendingStation >= 0 ? pendingStation : curStation;
-  snprintf(hdr, sizeof(hdr), "%02d/%02d", shown + 1, NUM_STATIONS);
-  u8g2.setFont(u8g2_font_6x10_tf);
-  u8g2.drawStr(0, 8, hdr);
-  // Status
-  const char *st = standby ? "" :
-                   playState == PS_PLAYING ? "\xE2\x99\xAA" :   // ♪
-                   playState == PS_CONNECTING ? "..." :
-                   playState == PS_BUFFERING ? "..." :
-                   playState == PS_ERROR ? "!" : "";
-  u8g2.setFont(u8g2_font_6x12_t_symbols);
-  u8g2.drawUTF8(40, 9, st);
-  if (sleepAt) { u8g2.setFont(u8g2_font_4x6_tf); u8g2.drawStr(52, 7, "Zz"); }
-  u8g2.setFont(u8g2_font_6x10_tf);
-  char v[8]; snprintf(v, sizeof(v), "%d", volume);
-  u8g2.drawStr(102 - u8g2.getStrWidth(v), 8, v);
-  drawWifiIcon(116, 9);
+  drawStatusBar();
 
   // Sendername groß, zentriert
   u8g2.setFont(u8g2_font_helvB10_tf);
@@ -2856,7 +2964,7 @@ void loop() {
   // Lauftext: 2 px alle 80 ms
   if (screen == SCR_RADIO && !standby && (int32_t)(now - scrollT) >= 0) {
     u8g2.setFont(u8g2_font_6x10_tf);
-    int tw = u8g2.getUTF8Width(titleCopy);
+    int tw = u8g2.getUTF8Width(rowText());
     if (tw > 128 && playState == PS_PLAYING && pendingStation < 0) {
       scrollX += 2;
       if (scrollX >= tw + 24) { scrollX = 0; scrollT = now + 1500; }
