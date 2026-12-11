@@ -66,7 +66,7 @@
 #include <ArduinoOTA.h>
 #include <LittleFS.h>
 #include <vector>
-#define FW_VERSION "2.0.2"
+#define FW_VERSION "2.0.3"
 #include "webui.h"
 
 // ---- Zielchip: ESP32-C3 (ESP8266Audio, nur MP3/http) oder ESP32-S3 mit PSRAM
@@ -229,6 +229,13 @@ volatile bool     audioReqPending = false;   // Senderwechsel/Stopp wartet
 volatile PlayState playState = PS_STOPPED;
 // Messwerte für die Anzeigen (füllt der Audio-Teil, egal welcher Chip)
 volatile int32_t lvlPeak = 0;      // Spitzenpegel seit der letzten Abfrage, 0..32767
+volatile uint32_t lvlSum = 0;      // Summe |Abtastwert| seit der letzten Abfrage (VU-Meter, Mittelwert)
+volatile uint32_t lvlCnt = 0;
+// Makro statt Funktion: eine Funktion hier oben würde die automatisch erzeugten Prototypen der
+// Arduino-IDE vor die Typdefinitionen (Key, KeyEvent) setzen.
+#define lvlAdd(a) do { uint32_t c_ = lvlCnt + 1, s_ = lvlSum + (uint32_t)(a);              \
+                       if (c_ >= 65536) { c_ >>= 1; s_ >>= 1; }  /* nicht überlaufen */  \
+                       lvlSum = s_; lvlCnt = c_; } while (0)
 int8_t   scopeBuf[256];            // jeder 3. Abtastwert (Oszilloskop)
 volatile uint8_t scopePos = 0;
 uint8_t  specBar[16], specPk[16];  // echtes Spektrum 0..255 (nur S3)
@@ -499,6 +506,58 @@ static void addLine(String &t, const char *fmt, ...) {
 }
 
 // Zusammenfassung als Text (Web-Oberfläche, Download)
+// ---- CPU-Auslastung je Task (FreeRTOS-Laufzeitstatistik), alle 5 s neu berechnet
+#if (configUSE_TRACE_FACILITY == 1) && (configGENERATE_RUN_TIME_STATS == 1)
+#define RR_CPUSTATS 1
+#else
+#define RR_CPUSTATS 0
+#warning "RetroRadio: keine FreeRTOS-Laufzeitstatistik - CPU-Zeile in der Diagnose bleibt leer"
+#endif
+String cpuLine = RR_CPUSTATS ? "noch keine Messung" : "nicht verfuegbar (FreeRTOS-Statistik fehlt)";
+static void cpuStatsUpdate() {
+#if RR_CPUSTATS
+  const int MAXT = 40;
+  static TaskHandle_t ph[MAXT];
+  static uint64_t     prt[MAXT];
+  static int          pn = 0;
+  static int64_t      pt = 0;
+  UBaseType_t n = uxTaskGetNumberOfTasks();
+  if (n > MAXT) n = MAXT;
+  TaskStatus_t *st = (TaskStatus_t *)malloc(sizeof(TaskStatus_t) * MAXT);
+  if (!st) return;
+  configRUN_TIME_COUNTER_TYPE tot;
+  n = uxTaskGetSystemState(st, MAXT, &tot);
+  int64_t now = esp_timer_get_time();
+  int64_t dt = now - pt;
+  struct U { const char *nm; uint32_t pct; };
+  U u[MAXT]; int un = 0;
+  uint32_t idle[2] = { 0, 0 };
+  if (pt && dt > 0) {
+    for (UBaseType_t i = 0; i < n; i++) {
+      uint64_t prev = 0; bool found = false;
+      for (int k = 0; k < pn; k++) if (ph[k] == st[i].xHandle) { prev = prt[k]; found = true; break; }
+      if (!found) continue;
+      uint32_t pc = (uint32_t)(((uint64_t)st[i].ulRunTimeCounter - prev) * 100 / (uint64_t)dt);
+      bool isIdle = false;
+      for (int c = 0; c < portNUM_PROCESSORS; c++)
+        if (st[i].xHandle == xTaskGetIdleTaskHandleForCore(c)) { idle[c] = pc; isIdle = true; }
+      if (!isIdle && pc > 0) u[un++] = { st[i].pcTaskName, pc };
+    }
+    for (int a = 0; a < un; a++)                      // absteigend sortieren
+      for (int b = a + 1; b < un; b++) if (u[b].pct > u[a].pct) { U x = u[a]; u[a] = u[b]; u[b] = x; }
+    String l = "Kern0 " + String(100 - min(idle[0], (uint32_t)100)) + " %";
+    if (portNUM_PROCESSORS > 1) l += ", Kern1 " + String(100 - min(idle[1], (uint32_t)100)) + " %";
+    l += " |";
+    for (int a = 0; a < un && a < 6; a++) { l += ' '; l += u[a].nm; l += ' '; l += String(u[a].pct); l += '%'; }
+    cpuLine = l;
+  }
+  pn = 0;
+  for (UBaseType_t i = 0; i < n && pn < MAXT; i++) { ph[pn] = st[i].xHandle; prt[pn] = st[i].ulRunTimeCounter; pn++; }
+  pt = now;
+  free(st);
+#endif
+}
+
 String diagText() {
   String t;
   t.reserve(1200);
@@ -530,6 +589,8 @@ String diagText() {
   add("                 Ausgabe blockiert %lu, laengste Pause zuletzt %lu ms  (CPU)",
       (unsigned long)dg.gaps, (unsigned long)lastMaxGap);
   add("Echtzeit:        %u %%  (unter 98 %% kommt der Decoder nicht hinterher)", dg.load);
+  add("CPU:             %s", cpuLine.c_str());
+  add("                 (PeriodicTask = Decoder, audio = Empfang, loopTask = Anzeige/Bedienung)");
   add("Fehler:          Sender nicht erreichbar %lu, Stream abgerissen %lu, Decoder %lu",
       (unsigned long)dg.httpErr, (unsigned long)dg.streamDrops, (unsigned long)dg.decErr);
 #else
@@ -556,6 +617,7 @@ String diagText() {
 }
 
 void diagSummary() {
+  dlog("[CPU] %s", cpuLine.c_str());
   dlog("[Diag] Heap %uK (min %uK, Block %uK) | WLAN %d dBm | Rx %u kbit/s | Last %u%% | Puffer %u%% | leer %lu, blockiert %lu",
        ESP.getFreeHeap() / 1024, ESP.getMinFreeHeap() / 1024, ESP.getMaxAllocHeap() / 1024, WiFi.RSSI(),
        dg.kbps, dg.load, (unsigned)bufPct, (unsigned long)dg.underruns, (unsigned long)dg.gaps);
@@ -674,6 +736,7 @@ public:
       int32_t b = s[1] < 0 ? -(int32_t)s[1] : s[1];
       if (b > a) a = b;
       if (a > lvlPeak) lvlPeak = a;
+      lvlAdd(a);
       if (eqDirty) updateEq();
       if (eqOn) {
         int32_t m = (((int32_t)s[0] + s[1]) * pre) >> 1;     // Mono, Q8
@@ -1010,12 +1073,11 @@ void audio_process_raw_samples(int32_t *buff, int16_t n) {
   s3Frames += n / 2;
   int32_t pk = lvlPeak;
   for (int i = 0; i + 1 < n; i += 2) {
-    int32_t l = buff[i] >> 15, r = buff[i + 1] >> 15;          // +6 dB: VU-Meter schlägt sonst kaum aus
-    l = l > 32767 ? 32767 : (l < -32768 ? -32768 : l);
-    r = r > 32767 ? 32767 : (r < -32768 ? -32768 : r);
+    int32_t l = buff[i] >> 16, r = buff[i + 1] >> 16;
     int32_t a = l < 0 ? -l : l, b = r < 0 ? -r : r;
     if (b > a) a = b;
     if (a > pk) pk = a;
+    lvlAdd(a);
     if (++dec >= 3) { dec = 0; scopeBuf[scopePos++] = (int8_t)(((l + r) / 2) >> 8); }
   }
   lvlPeak = pk;
@@ -1064,6 +1126,7 @@ static void applyTone() {
   audio->settings.FREQ_PEAK_HZ = 1000;
   audio->settings.FREQ_HS_HZ   = 4000;
   audio->setTone(eqGain[0], eqGain[1], eqGain[2]);
+  audio->settings.IIR_FILTER = eqGain[0] || eqGain[1] || eqGain[2];   // flach = Filter aus, spart Rechenzeit
 }
 
 static bool s3Open(int idx) {
@@ -1097,10 +1160,9 @@ static void audioTask(void *) {
   audio = new Audio();
   Audio::audio_info_callback = s3Info;
   audio->setPinout(PIN_I2S_BCLK, PIN_I2S_LRC, PIN_I2S_DOUT);
-  // Decoder-Task der Bibliothek auf Kern 1: dort läuft sonst nur die Bedienung (Priorität 1 < 2).
-  // Kern 0 bleibt für WLAN, TLS und diesen Task. Auf Kern 0 teilte sich der Decoder die Rechenzeit
-  // mit WLAN/TLS und kam bei HE-AAC nicht hinterher (Hacken).
-  audio->setAudioTaskCore(1);
+  // Aufteilung: Kern 0 = WLAN + Decoder-Task der Bibliothek (Standard), Kern 1 = Bedienung/Anzeige
+  // und dieser Task (Empfang, TLS). 2.0.2 hatte den Decoder auf Kern 1: dann bekam die Anzeige kaum
+  // noch Rechenzeit. Dieser Task ruft audio->loop() bei vollem Puffer nur alle 10 ms auf.
   audio->setVolumeSteps(VOL_MAX);
   // Lautstärke wie beim C3: Amplitude ~ (Stufe/Max)^2, also 40*log10(t) dB.
   // Die Standardkurve der Bibliothek liegt bei Stufe 9 von 20 erst bei -37 dB (viel zu leise).
@@ -1120,7 +1182,10 @@ static void audioTask(void *) {
     AudioCmd c;
     int  playReq = -2;
     bool release = false;
-    TickType_t wait = audio->isRunning() ? 0 : pdMS_TO_TICKS(20);
+    // Bei gut gefülltem Puffer nur alle 10 ms nachladen: jede Runde liest/entschlüsselt sonst
+    // ein paar hundert Byte und verdrängt Daten des Decoders aus dem gemeinsamen Cache.
+    TickType_t wait = !audio->isRunning() ? pdMS_TO_TICKS(20)
+                    : (playState == PS_PLAYING && bufPct > 40) ? pdMS_TO_TICKS(10) : 0;
     while (xQueueReceive(audioQ, &c, wait) == pdTRUE) {
       wait = 0;
       if (c.type == CMD_VOL)  audio->setVolume(c.arg);
@@ -1193,8 +1258,8 @@ static void audioTask(void *) {
       uint32_t rt = (sr && playState == PS_PLAYING) ? (uint32_t)((uint64_t)fr * 100 / (sr * 5ULL)) : 0;
       dg.load = rt > 255 ? 255 : rt;
       if (rt && rt < 97 && bufPct > 10)
-        dlog("[Audio] Decoder zu langsam: %lu %% Echtzeit, laengste Pause %lu ms, Anzeige %d",
-             (unsigned long)rt, (unsigned long)dg.maxGapMs, dispStyle);
+        dlog("[Audio] Decoder zu langsam: %lu %% Echtzeit, laengste Pause %lu ms, Anzeige %d | CPU %s",
+             (unsigned long)rt, (unsigned long)dg.maxGapMs, dispStyle, cpuLine.c_str());
       lastMaxGap = dg.maxGapMs;
       dg.maxGapMs = 0;
     }
@@ -1417,10 +1482,15 @@ static float audioLevel() {
 static void drawVU() {
   drawNameSmall(8);
   static float needle = 0;
-  float l = audioLevel();
-  float db = l > 0.0001f ? 20.0f * log10f(l) : -60;
+  audioLevel();                                                    // Spitzenwert zurücksetzen
+  // Wie ein echtes VU-Meter: Mittelwert statt Spitze. Spitzen von Radiomusik liegen fast immer
+  // knapp unter 0 dBFS (Zeiger klebt oben), der Mittelwert schwankt mit der Musik.
+  uint32_t c = lvlCnt, sm = lvlSum;
+  lvlSum = 0; lvlCnt = 0;
+  float m = (playState == PS_PLAYING && c) ? (float)sm / c / 32768.0f : 0;
+  float db = m > 0.00003f ? 20.0f * log10f(m) + 8.0f : -60;      // 0 VU = Mittelwert -8 dBFS
   float target = constrain((db + 30.0f) / 33.0f, 0.0f, 1.0f);     // -30 dB .. +3 dB
-  needle += (target - needle) * (target > needle ? 0.5f : 0.15f);  // schnell hoch, langsam zurück
+  needle += (target - needle) * (target > needle ? 0.6f : 0.3f);   // flink, aber ohne Zittern
   const int cx = 64, cy = 92, r = 78;
   u8g2.drawFrame(0, 11, 128, 53);
   // Skala: 11 Striche von -30 dB bis +3 dB (3,3 dB je Strich), roter Bereich ab 0 dB dicker
@@ -2699,7 +2769,7 @@ void setup() {
   if (ssid.length()) ok = connectWifi(ssid, prefs.getString("pass", ""), true);
 
 #if RR_S3
-  xTaskCreatePinnedToCore(audioTask, "audio", 16384, nullptr, 3, &audioTaskH, 0);   // TLS braucht Stack; Kern 0, Decoder auf Kern 1
+  xTaskCreatePinnedToCore(audioTask, "audio", 16384, nullptr, 2, &audioTaskH, 1);   // TLS braucht Stack; Kern 1, Decoder auf Kern 0
 #else
   xTaskCreate(audioTask, "audio", 12288, nullptr, 3, &audioTaskH);
 #endif
@@ -2716,6 +2786,8 @@ void setup() {
 
 void loop() {
   uint32_t now = millis();
+  static uint32_t lastCpu = 0;
+  if (now - lastCpu >= 5000) { lastCpu = now; cpuStatsUpdate(); }
 
   server.handleClient();
   if (arduinoOtaOn && !portalActive) ArduinoOTA.handle();   // blockiert nur während eines IDE-Updates
