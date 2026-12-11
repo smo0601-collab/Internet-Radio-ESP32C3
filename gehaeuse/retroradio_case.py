@@ -9,7 +9,8 @@ v3: Lautsprecher 17 mm tief; ESP32-C3 mit Stiftleisten nach unten (Dupont-Stecke
 steht hochkant an der rechten Wand; Verstärker hängt in Schienen unter dem Deckel;
 Front ohne vertiefte Flächen, alles stützenfrei druckbar (Front auf dem Druckbett).
 
-v3.6: Rückwand passt auch für den ESP32-S3 SuperMini (Finger auf der Stiftseite nur noch mittig).
+v3.7: Rückwand passt auch für den ESP32-S3 SuperMini: Finger auf der Stiftseite nur noch mittig,
+      keine Finger mehr neben der USB-Buchse (dort sitzen beim S3 die Lötstellen der ersten Pins).
 
 Erzeugt:
   RetroRadio_Gehaeuse.3mf      Schale + Rückwand + 4 Tastenkappen, druckfertig ausgerichtet,
@@ -363,8 +364,9 @@ def make_cover():
     # Beim ESP32-S3 SuperMini (9 Pins je Seite) beginnen die Leisten direkt an der USB-Kante,
     # ein durchgehender Finger stößt dort an Kunststoff und Dupont-Stecker.
     cov = cov + box(xp - 0.15 - 1.2, xp - 0.15, yb, SHELL_D + 0.1, ez0 + PIN_FREE, ez1 - PIN_FREE)
-    for (z0, z1) in [(ez0 + 0.5, ez0 + 3.5), (ez1 - 3.5, ez1 - 0.5)]:                             # Bauteilseite, neben USB
-        cov = cov + box(xc + 0.15, xc + 0.15 + 1.2, yb, SHELL_D + 0.1, z0, z1)
+    # Bauteilseite: keine Finger mehr neben der USB-Buchse. Beim ESP32-S3 SuperMini sitzen dort die
+    # Lötstellen der ersten Pins (Leisten reichen bis an die USB-Kante). Zur Wand hin hält die
+    # USB-Buchse in ihrer Öffnung die Platine, zur Gehäusemitte der Finger auf der Stiftseite.
     # USB-C-Ausschnitt mit Senkung (Wand dort 0,8 mm), Buchse liegt hochkant
     ux, uz = xc + USB_T / 2, ez0 + ESP_W / 2
     cov = cov - rrect(ux, uz, USB_T + 0.9, USB_W + 0.9, 1.9, SHELL_D - 1, D + 1)
