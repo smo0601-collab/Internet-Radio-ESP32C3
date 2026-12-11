@@ -225,7 +225,7 @@ function upd(){let f=$('fw').files[0],m=$('um');if(!f){m.textContent='Bitte Date
 const DSP=[['Klassisch','Sendername, Titel als Lauftext und Senderskala'],['VU-Meter','Analoges Zeigerinstrument, folgt der Musik'],
  ['Equalizer','16 Pegelbalken mit Spitzenwert-Anzeige'],['Oszilloskop','Die echte Wellenform der Musik, live'],
  ['Welle','Drei Sinuskurven, Höhe und Tempo folgen der Musik'],
- ['Tropfen','Wassertropfen fallen im Takt der Musik, Ringwellen und Schallbögen breiten sich aus']];
+ ['Klangfigur','Staub auf einer schwingenden Platte sammelt sich zu Klangfiguren, wechselt mit der Musik']];
 function drawDsp(){$('dsp').innerHTML=DSP.map((d,i)=>'<label><input type="radio" name="ds" value="'+i+'"'+(S.disp==i?' checked':'')+' onchange="cmd(\'disp\',\'&s='+i+'\')"><div><b>'+d[0]+'</b><span>'+d[1]+'</span></div></label>').join('')}
 function eqv(i){let v=+$('eq'+i).value;$('ev'+i).textContent=(v>0?'+':'')+v+' dB'}
 function eqs(){cmd('eq','&b='+$('eq0').value+'&m='+$('eq1').value+'&t='+$('eq2').value)}

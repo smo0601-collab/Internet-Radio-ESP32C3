@@ -12,7 +12,7 @@ Ein kleines Internetradio im Stil der 50er-Jahre mit ESP32-C3 SuperMini, 0,96"-O
 - **Großer Stream-Puffer** (bis 64 KB ≈ 4 s): puffert vor dem Start vor und überbrückt WLAN-Aussetzer von mehreren Sekunden
 - Bedienung über die 4 Tasten des Display-Moduls (^ v # \*)
 - **Einrichtung per Handy:** Hotspot „RetroRadio-Setup“ mit Einrichtungsseite, alternativ WLAN-Eingabe per Tasten
-- **6 Anzeigen** für den Radio-Bildschirm: Klassisch, VU-Meter, Equalizer, Oszilloskop, Welle, Tropfen. Fünf davon bewegen sich mit der Musik. Alle zeigen oben Uhrzeit, Datum und WLAN-Stärke.
+- **6 Anzeigen** für den Radio-Bildschirm: Klassisch, VU-Meter, Equalizer, Oszilloskop, Welle, Klangfigur. Fünf davon bewegen sich mit der Musik. Alle zeigen oben Uhrzeit, Datum und WLAN-Stärke.
 - **Web-Oberfläche** mit Admin-Passwort: Sender bearbeiten, Lautstärke, Anzeige, An-/Auszeit, Schlaf-Timer, WLAN und Passwort ändern
 - **Updates ohne Kabel:** direkt aus der Arduino IDE über WLAN oder als .bin-Upload in der Web-Oberfläche
 - Kompaktes Retro-Gehäuse mit gelochtem Lautsprechergrill, Display-Fenster und **4 losen Tastenkappen**, Halterungen für alle Platinen, ohne Stützen druckbar
@@ -222,7 +222,7 @@ Unter **Menü → Anzeige** oder in der Web-Oberfläche (Reiter **Anzeige**) wä
 | **Equalizer** | 16 Pegelbalken mit Spitzenwert-Strichen, reagieren auf die Lautstärke der Musik |
 | **Oszilloskop** | die echte Wellenform der Musik, live aus dem Audio-Ausgang. Das Bild steht still, weil es wie bei einem echten Oszilloskop auf den Nulldurchgang triggert. Leise Stellen werden automatisch verstärkt. |
 | **Welle** | drei überlagerte Sinuskurven, Höhe und Tempo folgen dem Pegel der Musik |
-| **Tropfen** | Bei kräftigen Stellen der Musik (spätestens alle 3 s) fällt ein Wassertropfen. Beim Aufprall spritzt es, Ringwellen laufen über die Wasserfläche und Schallbögen steigen auf. Die Oberfläche wogt mit dem Pegel. |
+| **Klangfigur** | Wie Eisenstaub oder Sand auf einer schwingenden Platte (Chladni-Figuren): 320 Körnchen werden dort gerüttelt, wo die Platte schwingt, und sammeln sich auf den ruhigen Knotenlinien. Je lauter die Musik, desto stärker springen sie. Bei einem kräftigen Schlag (frühestens nach 5 s, spätestens nach 10 s) wechselt die Schwingungsform, und der Staub wandert zur neuen Figur. |
 
 Beim Senderwechsel erscheint immer kurz die klassische Ansicht mit der Skala. Die animierten Anzeigen laufen mit etwa 14 Bildern pro Sekunde. Der Pegel wird vor der Lautstärkeregelung gemessen, die Ausschläge sind also bei jeder Lautstärke gleich.
 
@@ -351,6 +351,7 @@ Bleibt ein Firmware-Update 30 Sekunden lang ohne neue Daten stehen, startet das 
 | 2.0.3 | ESP32-S3: Decoder wieder auf Kern 0, Empfang und Anzeige auf Kern 1 (2.0.2 bremste die Anzeigen aus), Empfang bei vollem Puffer nur noch alle 10 ms, Klangfilter aus bei flacher Einstellung. VU-Meter (beide Chips) misst jetzt den Mittelwert statt der Spitze und bewegt sich mit der Musik. Diagnose: CPU-Auslastung je Kern und Task. |
 | 2.0.4 | ESP32-S3: Arbeitsspeicher der Decoder (AAC, MP3) liegt bevorzugt im schnellen internen RAM statt im Quad-PSRAM (HE-AAC brauchte über 90 % eines Kerns), Empfang lädt beim Spielen höchstens alle 5 bis 10 ms nach (vorher bis zu 30 % CPU). |
 | 2.0.5 | Statuszeile mit Uhrzeit, Datum und WLAN-Stärke in allen Anzeigen, neue Anzeige **Tropfen** (Wassertropfen im Takt, Ringwellen, Schallbögen). Animierte Anzeigen zeigen unten „Sender · Titel“. |
+| 2.0.6 | Anzeige **Klangfigur** ersetzt „Tropfen“ (Staub auf schwingender Platte, Chladni-Figuren). Diagnose: keine falsche Meldung „Decoder zu langsam“ direkt nach dem Senderwechsel mehr, Format und Abtastrate werden laufend aktualisiert. |
 | 1.10.2 | Störgeräusch und Stille beim Senderwechsel behoben (I2S-Kanal wird angehalten statt weiterzulaufen). Absturz beim Start behoben: Zeitserver per IP-Adresse, keine gleichzeitigen DNS-Abfragen mehr. |
 | 1.10.1 | Absturz beim Senderwechsel behoben: Der I2S-Ausgang bleibt jetzt dauerhaft offen, statt bei jedem Wechsel mit 18 KB DMA-Puffer neu angelegt zu werden. Gefunden über den Speicherabzug von 1.9.3. |
 | 1.10.0 | Klangregler Bass/Mitten/Höhen (−10…+10 dB) am Radio (Menü → Klang) und in der Web-Oberfläche, Festkomma-Filter |

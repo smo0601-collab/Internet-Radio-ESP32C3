@@ -66,7 +66,7 @@
 #include <ArduinoOTA.h>
 #include <LittleFS.h>
 #include <vector>
-#define FW_VERSION "2.0.5"
+#define FW_VERSION "2.0.6"
 #include "webui.h"
 
 // ---- Zielchip: ESP32-C3 (ESP8266Audio, nur MP3/http) oder ESP32-S3 mit PSRAM
@@ -278,7 +278,7 @@ uint32_t dispWakeUntil = 0;         // per Taste kurz eingeschaltet
 // Anzeige-Stil des Radio-Bildschirms
 #define DISP_N 6
 uint8_t  dispStyle = 0;             // 0 Klassisch, 1 VU-Meter, 2 Equalizer, 3 Oszilloskop, 4 Welle
-const char *DISP_NAMES[DISP_N] = { "Klassisch", "VU-Meter", "Equalizer", "Oszilloskop", "Welle", "Tropfen" };
+const char *DISP_NAMES[DISP_N] = { "Klassisch", "VU-Meter", "Equalizer", "Oszilloskop", "Welle", "Klangfigur" };
 bool standby    = false;
 uint32_t saveAt = 0;
 
@@ -1056,6 +1056,7 @@ static void audioTask(void *) {
 static Audio     *audio = nullptr;
 static uint32_t   s3Bitrate = 0;          // bit/s laut Stream bzw. Decoder
 static uint32_t   s3ConnectAt = 0;        // Zeitpunkt des letzten Verbindungsaufbaus
+static uint32_t   s3PlayAt = 0;           // seit wann gespielt wird (Echtzeit-Messung erst danach)
 
 // Rohdaten vor Lautstärke und Klangregler (32-bit-Abtastwerte, L/R abwechselnd):
 // Spitzenpegel und jeder 3. Wert fürs Oszilloskop. Läuft im Task der Bibliothek.
@@ -1224,6 +1225,7 @@ static void audioTask(void *) {
       if (sz) { bufSize = sz; bufPct = (uint8_t)((uint64_t)filled * 100 / sz); }
       if (playState == PS_BUFFERING && (audio->getSampleRate() > 0 || s3Bitrate > 0)) {
         playState = PS_PLAYING;
+        s3PlayAt = millis();
         audioCodec = audio->getCodecname();
         audioRate  = audio->getSampleRate();
         dlog("[Audio] laeuft: %s, %lu kbit/s, %lu Hz, Puffer %u KB, PSRAM frei %u KB", audio->getCodecname(),
@@ -1259,8 +1261,13 @@ static void audioTask(void *) {
       // Echtzeit-Kontrolle: ausgegebene Frames gegen die Abtastrate der letzten 5 s
       uint32_t fr = s3Frames; s3Frames = 0;
       uint32_t sr = run ? audio->getSampleRate() : 0;
-      uint32_t rt = (sr && playState == PS_PLAYING) ? (uint32_t)((uint64_t)fr * 100 / (sr * 5ULL)) : 0;
-      dg.load = rt > 255 ? 255 : rt;
+      bool full = playState == PS_PLAYING && nowMs - s3PlayAt >= 5500;   // Fenster ganz im Spielbetrieb
+      uint32_t rt = (sr && full) ? (uint32_t)((uint64_t)fr * 100 / (sr * 5ULL)) : 0;
+      if (rt) dg.load = rt > 255 ? 255 : rt;
+      if (run && playState == PS_PLAYING) {           // Format/Abtastrate aktuell halten
+        audioCodec = audio->getCodecname();
+        audioRate  = audio->getSampleRate();
+      }
       if (rt && rt < 97 && bufPct > 10)
         dlog("[Audio] Decoder zu langsam: %lu %% Echtzeit, laengste Pause %lu ms, Anzeige %d | CPU %s",
              (unsigned long)rt, (unsigned long)dg.maxGapMs, dispStyle, cpuLine.c_str());
@@ -1639,89 +1646,61 @@ static void drawWave() {
 }
 
 
-// ---- Stil 5: Tropfen. Bei kräftigen Stellen der Musik (Schlag) fällt ein Wassertropfen, beim
-// Aufprall spritzt es und Ringwellen laufen über die Wasserfläche; die Oberfläche wogt mit dem Pegel.
-static void drawDrop() {
+// ---- Stil 5: Klangfigur. Wie Staub (Eisenfeilspäne, Sand) auf einer schwingenden Platte:
+// ~320 Körnchen werden umso stärker gerüttelt, je heftiger die Platte an ihrer Stelle schwingt,
+// und sammeln sich deshalb auf den Knotenlinien der stehenden Welle (Chladni-Figur).
+// Bei einem kräftigen Schlag der Musik (frühestens nach 5 s, spätestens nach 10 s) wechselt die Form.
+static void drawFigure() {
   drawStatusBar();
-  const int WY = 40;                                   // Wasserlinie
-  struct Ring { float x; uint32_t t0; float s; };
-  struct Spark { float x, y, vx, vy; };
-  static Ring ring[5]; static int nRing = 0;
-  static Spark sp[10]; static int nSp = 0;
-  static float dx = 64, dy = -10, dv = 0; static bool falling = false;
-  static float avg = 0.1f, amp = 0, ph = 0; static uint32_t lastDrop = 0, lastMs = 0;
+  const int N = 320, X0 = 1, X1 = 126, Y0 = 12, Y1 = 50;
+  static float px[N], py[N];
+  static bool init = false;
+  static uint32_t rs = 0x9E3779B9u, lastMode = 0;
+  static float avg = 0.1f, amp = 0;
+  static uint8_t mode = 0;
+  // nur Formen, die auf 128 x 38 Punkten klar erkennbar bleiben (höhere Moden werden zu dicht)
+  static const uint8_t MODES[][2] = { {1,2}, {2,3}, {1,4}, {3,4}, {1,3}, {1,5}, {2,4}, {2,5} };
+  const int NM = sizeof(MODES) / 2;
+  auto rnd = [&]() { rs ^= rs << 13; rs ^= rs >> 17; rs ^= rs << 5; return (rs & 0xFFFF) / 65535.0f; };
+  if (!init) {
+    init = true;
+    for (int i = 0; i < N; i++) { px[i] = X0 + rnd() * (X1 - X0); py[i] = Y0 + rnd() * (Y1 - Y0); }
+  }
   uint32_t now = millis();
-  float dt = lastMs ? constrain((now - lastMs) / 1000.0f, 0.01f, 0.2f) : 0.07f;
-  lastMs = now;
   float l = audioLevel();
   float v = l > 0.0001f ? constrain((20.0f * log10f(l) + 36.0f) / 36.0f, 0.0f, 1.0f) : 0;
   avg += (v - avg) * 0.05f;
   amp += (v - amp) * 0.3f;
-  ph += dt * (3.0f + amp * 6.0f);
-  // neuer Tropfen: bei einem Schlag (Pegel deutlich über dem Mittel) oder spätestens nach 3 s
-  bool beat = playState == PS_PLAYING && v > avg * 1.15f + 0.04f && now - lastDrop > 700;
-  if (!falling && (beat || (playState == PS_PLAYING && now - lastDrop > 3000))) {
-    falling = true; dx = 20 + esp_random() % 88; dy = 11; dv = 20; lastDrop = now;
+  bool playing = playState == PS_PLAYING;
+  if (playing && ((v > avg * 1.15f + 0.04f && now - lastMode > 5000) || now - lastMode > 10000)) {
+    mode = (mode + 1 + esp_random() % (NM - 1)) % NM;   // neue Figur, nie dieselbe
+    lastMode = now;
   }
-  if (falling) {
-    dv += 260.0f * dt; dy += dv * dt;
-    if (dy >= WY) {                                    // Aufprall
-      falling = false;
-      if (nRing == 5) { for (int i = 1; i < 5; i++) ring[i - 1] = ring[i]; nRing = 4; }
-      ring[nRing++] = { dx, now, 0.5f + amp };
-      for (int i = 0; i < 6 && nSp < 10; i++) {
-        float a = (-150 + i * 24 + (int)(esp_random() % 10)) * PI / 180;
-        float sp0 = 28 + amp * 30 + esp_random() % 12;
-        sp[nSp++] = { dx, (float)WY - 1, cosf(a) * sp0 * 0.6f, sinf(a) * sp0 };
-      }
-    } else {                                           // Tropfenform: Kreis mit Spitze oben
-      int x = (int)dx, y = (int)dy;
-      u8g2.drawDisc(x, y, 2);
-      u8g2.drawTriangle(x - 2, y - 1, x + 2, y - 1, x, y - 6);
+  const float n = MODES[mode][0] * PI, m = MODES[mode][1] * PI;
+  const float shake = playing ? 0.4f + amp * 3.2f : 0.0f;
+  for (int i = 0; i < N; i++) {
+    {
+      float u = (px[i] - X0) / (X1 - X0), w = (py[i] - Y0) / (float)(Y1 - Y0);
+      float cnu = cosf(n * u), cmu = cosf(m * u), cnw = cosf(n * w), cmw = cosf(m * w);
+      float f = cnu * cmw - cmu * cnw;                 // Auslenkung der Platte an dieser Stelle
+      // Gradient in Pixeln; ein halber Newton-Schritt Richtung Knotenlinie (dort ist es ruhig)
+      float gx = (-n * sinf(n * u) * cmw + m * sinf(m * u) * cnw) / (X1 - X0);
+      float gy = (-m * cnu * sinf(m * w) + n * cmu * sinf(n * w)) / (float)(Y1 - Y0);
+      float g2 = gx * gx + gy * gy + 1e-4f;
+      float sx = -0.5f * f * gx / g2, sy = -0.5f * f * gy / g2;
+      float lim = 3.0f, len = sqrtf(sx * sx + sy * sy);
+      if (len > lim) { sx *= lim / len; sy *= lim / len; }
+      if (playing) { px[i] += sx; py[i] += sy; }
+      // Rütteln: lauter = Körnchen springen weiter von den Linien weg
+      float j = playing ? 0.35f + amp * amp * 1.0f + fabsf(f) * shake * 0.5f : 0.0f;
+      px[i] += (rnd() - 0.5f) * 2.0f * j * 1.5f;
+      py[i] += (rnd() - 0.5f) * 2.0f * j * 0.6f;
+      if (px[i] < X0) px[i] = 2 * X0 - px[i]; else if (px[i] > X1) px[i] = 2 * X1 - px[i];
+      if (py[i] < Y0) py[i] = 2 * Y0 - py[i]; else if (py[i] > Y1) py[i] = 2 * Y1 - py[i];
     }
+    u8g2.drawPixel((int)px[i], (int)py[i]);
   }
-  // Spritzer
-  for (int i = 0; i < nSp; ) {
-    sp[i].vy += 220.0f * dt; sp[i].x += sp[i].vx * dt; sp[i].y += sp[i].vy * dt;
-    if (sp[i].y > WY) { sp[i] = sp[--nSp]; continue; }
-    u8g2.drawPixel((int)sp[i].x, (int)sp[i].y);
-    i++;
-  }
-  // Wasseroberfläche: Grundwelle nach Pegel plus Ausschlag an den Ringfronten
-  int py = WY;
-  for (int x = 0; x < 128; x += 2) {
-    float y = WY + sinf(x * 0.09f + ph) * (0.5f + amp * 2.0f) + sinf(x * 0.23f - ph * 1.7f) * amp;
-    for (int k = 0; k < nRing; k++) {
-      float age = (now - ring[k].t0) / 1000.0f, r = age * 38.0f, d = fabsf(x - ring[k].x) - r;
-      if (fabsf(d) < 6) y -= cosf(d * 0.52f) * 2.5f * ring[k].s * max(0.0f, 1.0f - age / 1.6f);
-    }
-    int yi = (int)lrintf(y);
-    if (x) u8g2.drawLine(x - 2, py, x, yi);
-    py = yi;
-  }
-  // Ringwellen (in Draufsicht flache Ellipsen um den Aufprallpunkt) und Schallbögen darüber
-  for (int k = 0; k < nRing; ) {
-    float age = (now - ring[k].t0) / 1000.0f;
-    if (age > 1.6f) { ring[k] = ring[--nRing]; continue; }
-    int r = (int)(age * 38.0f) + 2, x = (int)ring[k].x;
-    bool solid = age < 0.8f;
-    for (int a = 0; a < 360; a += solid ? 6 : 12) {    // ältere Ringe gestrichelt
-      float rad = a * PI / 180;
-      int ex = x + (int)(r * cosf(rad)), ey = WY + 4 + (int)(r * 0.22f * sinf(rad));
-      if (ey > WY + 1 && ey < 51 && ex >= 0 && ex < 128) u8g2.drawPixel(ex, ey);
-    }
-    if (age < 0.6f) {                                  // Schallwellen: Bögen über dem Aufprall
-      for (int j = 0; j < 2; j++) {
-        int rr = (int)(age * 45.0f) + 4 + j * 6;
-        for (int a = 200; a <= 340; a += 8) {
-          float rad = a * PI / 180;
-          int ex = x + (int)(rr * cosf(rad)), ey = WY - 2 + (int)(rr * 0.8f * sinf(rad));
-          if (ey > 11 && ey < WY - 1 && ex >= 0 && ex < 128) u8g2.drawPixel(ex, ey);
-        }
-      }
-    }
-    k++;
-  }
+  u8g2.drawFrame(0, Y0 - 1, 128, Y1 - Y0 + 3);        // Rand der Platte
   if (!drawVolumeBar()) drawTitleRow(52, 62);
 }
 
@@ -1733,7 +1712,7 @@ static void drawRadio() {
     case 2: drawEQ(); break;
     case 3: drawScope(); break;
     case 4: drawWave(); break;
-    default: drawDrop(); break;
+    default: drawFigure(); break;
   }
 }
 
