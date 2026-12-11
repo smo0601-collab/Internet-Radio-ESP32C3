@@ -68,7 +68,7 @@ jobs:
           mkdir -p "$HOME/Arduino/libraries"
           git clone -q https://github.com/schreibfaul1/ESP32-audioI2S "$HOME/Arduino/libraries/ESP32-audioI2S"
           git -C "$HOME/Arduino/libraries/ESP32-audioI2S" checkout -q "$AUDIOI2S_COMMIT"
-          sh tools/patch_audioi2s.sh "$HOME/Arduino/libraries/ESP32-audioI2S"   # Opus/Vorbis aus, SBR Low Power, Decoder-RAM intern
+          sh tools/patch_audioi2s.sh "$HOME/Arduino/libraries/ESP32-audioI2S"   # Opus/Vorbis aus, Decoder-RAM intern
           arduino-cli lib list
 
       - name: Kompilieren (ESP32-C3)
@@ -96,7 +96,7 @@ jobs:
           cp build_s3/RetroRadio.ino.elf        "dist/RetroRadio_${VER}_S3_debug.elf"
           # gepatchte Bibliothek für eigene Builds in der Arduino IDE (GPL-3.0, Original: schreibfaul1)
           L="$HOME/Arduino/libraries/ESP32-audioI2S"
-          printf 'ESP32-audioI2S %s (Commit %s) von https://github.com/schreibfaul1/ESP32-audioI2S\nLizenz: GPL-3.0 (siehe LICENSE).\nFuer RetroRadio geaendert (tools/patch_audioi2s.sh): Opus und Vorbis abgeschaltet (Flash-Platz),\nAAC mit SBR_LOW_POWER, Decoder-Arbeitsspeicher bevorzugt im internen RAM (schneller als Quad-PSRAM).\n' "4.0.1" "$AUDIOI2S_COMMIT" > "$L/RETRORADIO_AENDERUNG.txt"
+          printf 'ESP32-audioI2S %s (Commit %s) von https://github.com/schreibfaul1/ESP32-audioI2S\nLizenz: GPL-3.0 (siehe LICENSE).\nFuer RetroRadio geaendert (tools/patch_audioi2s.sh): Opus und Vorbis abgeschaltet (Flash-Platz),\nDecoder-Arbeitsspeicher bevorzugt im internen RAM (schneller als Quad-PSRAM).\n' "4.0.1" "$AUDIOI2S_COMMIT" > "$L/RETRORADIO_AENDERUNG.txt"
           (cd "$HOME/Arduino/libraries" && zip -qr - ESP32-audioI2S -x 'ESP32-audioI2S/.git/*' 'ESP32-audioI2S/examples/*') > "dist/RetroRadio_${VER}_S3_Bibliothek_ESP32-audioI2S.zip"
           cp gehaeuse/RetroRadio_Gehaeuse.3mf dist/
           cp docs/RetroRadio_Anleitung.pdf    dist/

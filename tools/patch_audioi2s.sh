@@ -2,9 +2,7 @@
 # Passt ESP32-audioI2S für RetroRadio (ESP32-S3 SuperMini, 4 MB Flash, 2 MB Quad-PSRAM) an.
 #  1. Decoder für Opus und Vorbis abschalten: mit allen Decodern ist die Firmware ~2,1 MB groß und
 #     passt bei 4 MB Flash nicht zweimal (für Updates über WLAN) in den Speicher.
-#  2. AAC: SBR im "Low Power"-Modus (reelle statt komplexe QMF-Bänke, ohne Parametric Stereo).
-#     Etwa halber Rechenaufwand für HE-AAC; das Radio gibt ohnehin Mono aus.
-#  3. Arbeitsspeicher der Decoder bevorzugt im internen RAM statt im PSRAM. Das Quad-PSRAM ist für
+#  2. Arbeitsspeicher der Decoder bevorzugt im internen RAM statt im PSRAM. Das Quad-PSRAM ist für
 #     die ständigen Zugriffe der Decoder zu langsam (HE-AAC brauchte über 90 % eines Kerns).
 #     Es bleiben immer mindestens 80 KB internes RAM frei (WLAN, TLS), sonst wie bisher PSRAM.
 # Aufruf: tools/patch_audioi2s.sh <Pfad zur Bibliothek ESP32-audioI2S>
@@ -19,7 +17,7 @@ import sys, re, os
 L = sys.argv[1]
 def patch(path, fn):
     s = open(path).read()
-    if 'rr_fast_alloc' in s or 'RetroRadio: SBR_LOW_POWER' in s:
+    if 'rr_fast_alloc' in s:
         print('schon angepasst:', path); return
     t = fn(s)
     if t == s: raise SystemExit('Muster nicht gefunden in ' + path)
@@ -40,12 +38,7 @@ static inline void* rr_fast_alloc(size_t n, bool zero) {
 #endif
 '''
 
-# 2. SBR low power
-def f_settings(s):
-    return s.replace('// #define SBR_LOW_POWER', '#define SBR_LOW_POWER // RetroRadio: SBR_LOW_POWER (halber Aufwand, ohne PS)', 1)
-patch(os.path.join(L, 'aac_decoder/libfaad/aac_settings.h'), f_settings)
-
-# 3a. faad: alle PSRAM-Anforderungen über rr_fast_alloc
+# 2a. faad: alle PSRAM-Anforderungen über rr_fast_alloc
 def f_faad(s):
     # verlorene Anforderung im Original (Speicherleck, Ergebnis wird nie benutzt) entfernen
     s = re.sub(r'\n[ \t]*heap_caps_malloc\(sizeof\(codeword_t\) \* 512, MALLOC_CAP_SPIRAM \| MALLOC_CAP_8BIT\);', '\n', s, count=1)
@@ -55,7 +48,7 @@ def f_faad(s):
     return s
 patch(os.path.join(L, 'aac_decoder/libfaad/neaacdec.cpp'), f_faad)
 
-# 3b. ps_ptr: Einzelobjekte (Decoder-Zustände, z. B. MP3) bevorzugt intern
+# 2b. ps_ptr: Einzelobjekte (Decoder-Zustände, z. B. MP3) bevorzugt intern
 def f_psptr(s):
     a = '''            raw_mem = heap_caps_malloc(sizeof(T), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); // allocated im PSRAM'''
     b = '''            raw_mem = rr_fast_alloc(sizeof(T), false); // RetroRadio: bevorzugt internes RAM'''
@@ -65,5 +58,5 @@ def f_psptr(s):
     return s
 patch(os.path.join(L, 'psram_unique_ptr.hpp'), f_psptr)
 PY
-grep -n 'RetroRadio:' "$F" "$L/aac_decoder/libfaad/aac_settings.h" | head
+grep -n 'RetroRadio:' "$F" | head
 grep -c 'rr_fast_alloc' "$L/aac_decoder/libfaad/neaacdec.cpp" "$L/psram_unique_ptr.hpp"
