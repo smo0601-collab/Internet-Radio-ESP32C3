@@ -41,7 +41,7 @@ Ab Version 2.0 läuft dieselbe Firmware auf beiden SuperMini-Boards. Die Bedienu
 | Klangregler | eigene Festkomma-Filter | Filter der Bibliothek |
 | Dateien im Release | `RetroRadio_<Version>_update.bin` … | `RetroRadio_<Version>_S3_update.bin` … |
 
-Die S3-Firmware ist knapp 1,9 MB groß. Damit sie bei 4 MB Flash zweimal in den Speicher passt (nötig für Updates über WLAN), sind in der Bibliothek die selten genutzten Decoder **Opus und Vorbis abgeschaltet** (`tools/patch_audioi2s.sh`).
+Die S3-Firmware ist knapp 1,9 MB groß. Damit sie bei 4 MB Flash zweimal in den Speicher passt (nötig für Updates über WLAN), sind in der Bibliothek die selten genutzten Decoder **Opus und Vorbis abgeschaltet** (`tools/patch_audioi2s.sh`). Dasselbe Skript legt den Arbeitsspeicher der Decoder bevorzugt ins interne RAM, weil das Quad-PSRAM des SuperMini für HE-AAC zu langsam ist. Dabei bleiben immer mindestens 80 KB für WLAN und TLS frei.
 
 ## Stückliste
 
@@ -348,6 +348,7 @@ Bleibt ein Firmware-Update 30 Sekunden lang ohne neue Daten stehen, startet das 
 | 2.0.1 | Senderliste **exportieren und importieren** (Web-Oberfläche → Liste): Export als .m3u, .txt oder .json; Import von Textlisten, M3U/M3U8, PLS, CSV, JSON (auch radio-browser.info) und reinen URL-Listen, wahlweise ersetzen oder anhängen. Verdrahtungsplan für den ESP32-S3. |
 | 2.0.2 | ESP32-S3: Lautstärke wie beim C3 (vorher bis etwa Stufe 9 sehr leise), Decoder auf eigenem Kern (gegen Hacken bei HE-AAC und animierten Anzeigen), VU-Meter empfindlicher (+6 dB), Diagnose zeigt Ausgabe-Pausen und Echtzeit-Wert des Decoders. |
 | 2.0.3 | ESP32-S3: Decoder wieder auf Kern 0, Empfang und Anzeige auf Kern 1 (2.0.2 bremste die Anzeigen aus), Empfang bei vollem Puffer nur noch alle 10 ms, Klangfilter aus bei flacher Einstellung. VU-Meter (beide Chips) misst jetzt den Mittelwert statt der Spitze und bewegt sich mit der Musik. Diagnose: CPU-Auslastung je Kern und Task. |
+| 2.0.4 | ESP32-S3: Arbeitsspeicher der Decoder (AAC, MP3) liegt bevorzugt im schnellen internen RAM statt im Quad-PSRAM (HE-AAC brauchte über 90 % eines Kerns), Empfang lädt beim Spielen höchstens alle 5 bis 10 ms nach (vorher bis zu 30 % CPU). |
 | 1.10.2 | Störgeräusch und Stille beim Senderwechsel behoben (I2S-Kanal wird angehalten statt weiterzulaufen). Absturz beim Start behoben: Zeitserver per IP-Adresse, keine gleichzeitigen DNS-Abfragen mehr. |
 | 1.10.1 | Absturz beim Senderwechsel behoben: Der I2S-Ausgang bleibt jetzt dauerhaft offen, statt bei jedem Wechsel mit 18 KB DMA-Puffer neu angelegt zu werden. Gefunden über den Speicherabzug von 1.9.3. |
 | 1.10.0 | Klangregler Bass/Mitten/Höhen (−10…+10 dB) am Radio (Menü → Klang) und in der Web-Oberfläche, Festkomma-Filter |
