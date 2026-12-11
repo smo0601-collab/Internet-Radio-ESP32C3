@@ -1,10 +1,10 @@
-# RetroRadio – Mini-Internetradio mit ESP32-C3
+# RetroRadio – Mini-Internetradio mit ESP32-C3 oder ESP32-S3
 
 ![RetroRadio](docs/Gehaeuse_Front.png)
 
 Ein kleines Internetradio im Stil der 50er-Jahre mit ESP32-C3 SuperMini, 0,96"-OLED mit 4 Tasten, MAX98357A-Verstärker und 3-W-Lautsprecher. Das kompakte Gehäuse (102 × 67 × 44 mm) ist komplett 3D-druckbar. Bedient wird es am Gerät über 4 Tasten oder im Browser.
 
-**Version 1.10.2** · [Anleitung als PDF](docs/RetroRadio_Anleitung.pdf) · [Releases](../../releases)
+**Version 2.0.0** · [Anleitung als PDF](docs/RetroRadio_Anleitung.pdf) · [Releases](../../releases)
 
 ## Funktionen
 
@@ -25,6 +25,23 @@ Ein kleines Internetradio im Stil der 50er-Jahre mit ESP32-C3 SuperMini, 0,96"-O
 | `RetroRadio/` | Arduino-Sketch: `RetroRadio.ino` und `webui.h` |
 | `gehaeuse/` | Druckdateien (`.3mf`, `.stl`) und das parametrische Modell `retroradio_case.py` |
 | `docs/` | Anleitung als PDF, Steckplan, Gehäuse-Ansichten, Screenshots |
+
+## ESP32-C3 oder ESP32-S3?
+
+Ab Version 2.0 läuft dieselbe Firmware auf beiden SuperMini-Boards. Die Bedienung, die Web-Oberfläche, die Anzeigen und die Diagnose sind gleich. Unterschiedlich ist nur der Audio-Teil:
+
+| | **ESP32-C3 SuperMini** | **ESP32-S3 SuperMini** (ESP32-S3FH4R2, 2 MB PSRAM) |
+|---|---|---|
+| Audio-Bibliothek | ESP8266Audio | ESP32-audioI2S 4.0.1 (Opus/Vorbis abgeschaltet, s. u.) |
+| Formate | nur MP3 | MP3, AAC und HE-AAC (AAC+), FLAC, WAV |
+| Verbindung | nur http:// | http:// und **https://** |
+| Playlisten | nein, direkte Stream-URL nötig | **.m3u, .pls und .m3u8 (HLS)** |
+| Stream-Puffer | meist 40 KB (≈ 2,5 s) | ≈ 640 KB im PSRAM (≈ 25 s bei 192 kbit/s) |
+| Equalizer-Anzeige | folgt dem Pegel | **echte 15-Band-Spektralanalyse** |
+| Klangregler | eigene Festkomma-Filter | Filter der Bibliothek |
+| Dateien im Release | `RetroRadio_<Version>_update.bin` … | `RetroRadio_<Version>_S3_update.bin` … |
+
+Die S3-Firmware ist knapp 1,9 MB groß. Damit sie bei 4 MB Flash zweimal in den Speicher passt (nötig für Updates über WLAN), sind in der Bibliothek die selten genutzten Decoder **Opus und Vorbis abgeschaltet** (`tools/patch_audioi2s.sh`).
 
 ## Stückliste
 
@@ -70,6 +87,22 @@ MAX98357A: **GAIN** und **SD** nicht belegen (9 dB, Mono-Mix). Lautsprecher-Litz
 >
 > **Tasten prüfen:** Bei den meisten Modulen schalten K1–K4 nach GND. Das ist im Code voreingestellt (`KEY_ACTIVE_LOW 1`). Beim verwendeten Modul liegt die oberste Taste auf GPIO 20, dann folgen GPIO 10, GPIO 0 und unten GPIO 1. Die Firmware ordnet deshalb zu: `KEY_PINS = { 20, 10, 0, 1 }` für ▲, ▼, OK, ≡. Stimmt die Reihenfolge bei deinem Modul nicht, ändere nur diese Zeile oder steck die Kabel um. Hat dein Modul nur einen einzigen Tastenausgang (Widerstandsleiter), setze `KEYS_ANALOG 1` und steck ihn auf GPIO 1.
 
+## Steckplan ESP32-S3 SuperMini
+
+Am S3 liegen die OLED-Leitungen samt Tasten in **derselben Reihenfolge** wie am Display-Modul. Ein gerades 8er-Dupont-Flachband passt also direkt:
+
+| ESP32-S3, Leiste mit 5V/GND/3V3 (USB oben) | 5V | GND | 3V3 | 13 | 12 | 11 | 10 | 9 | 8 |
+|---|---|---|---|---|---|---|---|---|---|
+| **an** | Verstärker VIN | OLED GND (+ Verstärker GND über Y-Kabel) | OLED VCC | SCL | SDA | K1 (≡ Menü) | K2 (OK) | K3 (▼) | K4 (▲) |
+
+| ESP32-S3, Leiste mit TX/RX | TX | RX | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+|---|---|---|---|---|---|---|---|---|---|
+| **an** | – | – | – | – | – | – | Verstärker LRC | BCLK | DIN |
+
+Frei bleiben GPIO 0 (BOOT-Taste), 3, 45 und 46 (Boot-Pins), 19/20 (USB) und 48 (LED). Prüf bitte am Aufdruck deines Boards, ob die Reihenfolge der Leisten so stimmt. Falls nicht, nach den Nummern stecken. Die Tastenzuordnung steht im Sketch in `KEY_PINS` (für den S3: `{ 8, 9, 10, 11 }` = ▲, ▼, OK, ≡).
+
+**Arduino IDE für den S3:** Board **ESP32S3 Dev Module**, USB CDC On Boot **Enabled**, Flash Size **4MB**, PSRAM **QSPI PSRAM** (nicht OPI!), Partition Scheme **Minimal SPIFFS (1.9MB APP with OTA/128KB SPIFFS)**, CPU Frequency 240 MHz. Bibliothek: die gepatchte **ESP32-audioI2S** aus dem Release (`RetroRadio_<Version>_S3_Bibliothek_ESP32-audioI2S.zip`, über *Sketch → Bibliothek einbinden → .ZIP-Bibliothek hinzufügen*) oder das Original von GitHub, dann aber `tools/patch_audioi2s.sh` darauf anwenden. Sonst ist die Firmware zu groß. U8g2 wie beim C3.
+
 ## Fertige Firmware (ohne Arduino IDE)
 
 Jede Version wird auf GitHub automatisch kompiliert und unter [Releases](../../releases) bereitgestellt:
@@ -77,6 +110,7 @@ Jede Version wird auf GitHub automatisch kompiliert und unter [Releases](../../r
 | Datei | Wofür |
 |---|---|
 | `RetroRadio_<Version>_update.bin` | **Update:** Web-Oberfläche öffnen → *Firmware-Update* → Datei hochladen. Senderliste, WLAN und Einstellungen bleiben erhalten. |
+| `RetroRadio_<Version>_S3_update.bin`, `…_S3_erstinstallation.bin` | dasselbe für den **ESP32-S3**. Die Dateien sind nicht austauschbar, das Radio lehnt eine Datei für den falschen Chip ab. |
 | `RetroRadio_<Version>_erstinstallation.bin` | **Neues Radio:** komplettes Image per USB-Kabel an Adresse `0x0` schreiben, z. B. im Browser mit dem [ESP Web-Flasher](https://espressif.github.io/esptool-js/) (Chrome oder Edge): *Connect* → Datei wählen, Adresse `0x0` → *Program*. |
 
 Gebaut wird mit ESP32-Core 3.3.12 und den aktuellen Bibliotheken ESP8266Audio und U8g2 (`.github/workflows/firmware.yml`). Den Text des Releases liefert `releases/<Version>/LIESMICH.md`. Für eine neue Version reicht es, `FW_VERSION` im Sketch zu erhöhen und zu pushen.
@@ -301,6 +335,7 @@ Bleibt ein Firmware-Update 30 Sekunden lang ohne neue Daten stehen, startet das 
 
 | Version | Änderungen |
 |---|---|
+| 2.0.0 | **ESP32-S3 SuperMini** zusätzlich zum C3: https, AAC/HE-AAC, FLAC, Playlisten (.m3u/.pls/.m3u8), ≈ 640 KB Puffer im PSRAM, echte Spektralanalyse für die Equalizer-Anzeige. Eigene Release-Dateien `…_S3_…`. |
 | 1.10.2 | Störgeräusch und Stille beim Senderwechsel behoben (I2S-Kanal wird angehalten statt weiterzulaufen). Absturz beim Start behoben: Zeitserver per IP-Adresse, keine gleichzeitigen DNS-Abfragen mehr. |
 | 1.10.1 | Absturz beim Senderwechsel behoben: Der I2S-Ausgang bleibt jetzt dauerhaft offen, statt bei jedem Wechsel mit 18 KB DMA-Puffer neu angelegt zu werden. Gefunden über den Speicherabzug von 1.9.3. |
 | 1.10.0 | Klangregler Bass/Mitten/Höhen (−10…+10 dB) am Radio (Menü → Klang) und in der Web-Oberfläche, Festkomma-Filter |

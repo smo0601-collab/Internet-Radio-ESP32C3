@@ -99,7 +99,7 @@ const char MAIN_HTML[] = R"HTML(<!DOCTYPE html><html lang="de"><head><meta chars
 <div class="tab" id="t-radio"><div class="card"><h2>Sender</h2><ul id="list"></ul><p class="small" id="info" style="margin-top:8px"></p></div></div>
 
 <div class="tab" id="t-edit"><div class="card"><h2>Senderliste bearbeiten</h2>
-<p class="small">Nur MP3-Streams &uuml;ber <b>http://</b> (kein https, kein AAC). Tipp: radio-browser.info, Filter Codec MP3.</p>
+<p class="small"><span id="fmt">&hellip;</span>. Tipp: radio-browser.info.</p>
 <ul class="ed" id="ed"></ul>
 <div class="row" style="margin-top:8px"><button class="alt" onclick="add()">+ Sender</button><button onclick="saveSt()">Speichern</button></div>
 <div class="msg" id="sm"></div></div></div>
@@ -166,7 +166,7 @@ function poll(){return fetch('/api/status').then(r=>r.json()).then(s=>{S=s;
  if(!schedInit){schedInit=1;drawDsp();$('sm0').value=s.sch;$('son').value=s.son;$('soff').value=s.soff}
  $('clk').textContent=s.time?'Jetzt: '+s.time+' Uhr.':'Uhrzeit noch nicht verfügbar.';
  $('info').textContent='WLAN '+s.ssid+' · '+s.rssi+' dBm · '+s.ip+' · Puffer '+s.bufkb+' KB ('+s.buf+' %)';
- $('fv').textContent='v'+s.ver;
+ $('fv').textContent='v'+s.ver+(s.chip?' ('+s.chip+')':'');if(s.fmt)$('fmt').innerHTML=s.fmt;
  $('ver').textContent='RetroRadio v'+s.ver+' · freier Speicher '+Math.round(s.heap/1024)+' KB';
  document.querySelectorAll('#list li').forEach((li,i)=>li.className=i==s.idx?'on':'')})}
 function loadSt(){fetch('/api/stations').then(r=>r.text()).then(t=>{ST=t.split('\n').filter(l=>l.includes('\t')).map(l=>l.split('\t'));
@@ -180,7 +180,7 @@ function add(){ST.push(['Neuer Sender','http://']);drawEd()}
 function saveSt(){let b=ST.map(s=>s[0].replace(/[\t\n]/g,' ').trim()+'\t'+s[1].trim()).join('\n');
  fetch('/api/stations',{method:'POST',headers:{'Content-Type':'text/plain'},body:b}).then(r=>r.text().then(t=>{$('sm').textContent=t;if(r.ok)loadSt()}))}
 function upd(){let f=$('fw').files[0],m=$('um');if(!f){m.textContent='Bitte Datei wählen';return}
- if(f.size>1900000){m.textContent='Die Datei ist zu groß ('+Math.round(f.size/1024)+' KB). Für die Web-Oberfläche die RetroRadio_…_update.bin nehmen, nicht die …_erstinstallation.bin.';return}
+ if(f.size>1960000){m.textContent='Die Datei ist zu groß ('+Math.round(f.size/1024)+' KB). Für die Web-Oberfläche die RetroRadio_…_update.bin nehmen, nicht die …_erstinstallation.bin.';return}
  f.slice(0,1).arrayBuffer().then(b=>{if(new Uint8Array(b)[0]!=0xE9){m.textContent='Das ist keine ESP32-Firmware. Bitte RetroRadio_…_update.bin wählen.';return}
  let fd=new FormData();fd.append('fw',f,f.name);let x=new XMLHttpRequest();x.open('POST','/update');
  x.upload.onprogress=e=>m.textContent=e.loaded<e.total?'Hochladen ... '+Math.round(e.loaded*100/e.total)+' %':'Wird geschrieben und geprüft ...';
