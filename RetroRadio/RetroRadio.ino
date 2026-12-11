@@ -66,7 +66,7 @@
 #include <ArduinoOTA.h>
 #include <LittleFS.h>
 #include <vector>
-#define FW_VERSION "2.0.1"
+#define FW_VERSION "2.0.2"
 #include "webui.h"
 
 // ---- Zielchip: ESP32-C3 (ESP8266Audio, nur MP3/http) oder ESP32-S3 mit PSRAM
@@ -302,6 +302,7 @@ struct DiagStats {
   uint8_t  lastWifiReason;
 };
 DiagStats dg = {};
+uint32_t lastMaxGap = 0;           // S3: längste Ausgabepause im letzten 5-s-Fenster
 volatile uint32_t dgBytes   = 0;   // empfangene Bytes im aktuellen 5-s-Fenster
 volatile uint32_t dgBeat    = 0;   // letzte Runde des Audio-Tasks
 volatile uint32_t otaLastMs = 0;   // letzter Update-Fortschritt
@@ -526,6 +527,9 @@ String diagText() {
   add("Format:          %s, %lu Hz   PSRAM frei %u KB von %u KB", audioCodec, (unsigned long)audioRate,
       ESP.getFreePsram() / 1024, ESP.getPsramSize() / 1024);
   add("Aussetzer:       Puffer leer %lu  (Netz zu langsam / Funk schwach)", (unsigned long)dg.underruns);
+  add("                 Ausgabe blockiert %lu, laengste Pause zuletzt %lu ms  (CPU)",
+      (unsigned long)dg.gaps, (unsigned long)lastMaxGap);
+  add("Echtzeit:        %u %%  (unter 98 %% kommt der Decoder nicht hinterher)", dg.load);
   add("Fehler:          Sender nicht erreichbar %lu, Stream abgerissen %lu, Decoder %lu",
       (unsigned long)dg.httpErr, (unsigned long)dg.streamDrops, (unsigned long)dg.decErr);
 #else
@@ -992,11 +996,23 @@ static uint32_t   s3ConnectAt = 0;        // Zeitpunkt des letzten Verbindungsau
 
 // Rohdaten vor Lautstärke und Klangregler (32-bit-Abtastwerte, L/R abwechselnd):
 // Spitzenpegel und jeder 3. Wert fürs Oszilloskop. Läuft im Task der Bibliothek.
+static volatile uint32_t s3Frames = 0;    // ausgegebene Stereo-Frames (Echtzeit-Kontrolle)
+static volatile uint32_t s3LastOut = 0;   // micros() der letzten Ausgabe an den Verstärker
 void audio_process_raw_samples(int32_t *buff, int16_t n) {
   static uint8_t dec = 0;
+  uint32_t now = micros();
+  if (s3LastOut && playState == PS_PLAYING && bufPct > 3) {   // Lücke in der Ausgabe = hörbarer Aussetzer
+    uint32_t gap = (now - s3LastOut) / 1000;
+    if (gap > dg.maxGapMs) dg.maxGapMs = gap;
+    if (gap > AUDIO_GAP_MS) dg.gaps++;
+  }
+  s3LastOut = now;
+  s3Frames += n / 2;
   int32_t pk = lvlPeak;
   for (int i = 0; i + 1 < n; i += 2) {
-    int32_t l = buff[i] >> 16, r = buff[i + 1] >> 16;
+    int32_t l = buff[i] >> 15, r = buff[i + 1] >> 15;          // +6 dB: VU-Meter schlägt sonst kaum aus
+    l = l > 32767 ? 32767 : (l < -32768 ? -32768 : l);
+    r = r > 32767 ? 32767 : (r < -32768 ? -32768 : r);
     int32_t a = l < 0 ? -l : l, b = r < 0 ? -r : r;
     if (b > a) a = b;
     if (a > pk) pk = a;
@@ -1081,7 +1097,14 @@ static void audioTask(void *) {
   audio = new Audio();
   Audio::audio_info_callback = s3Info;
   audio->setPinout(PIN_I2S_BCLK, PIN_I2S_LRC, PIN_I2S_DOUT);
+  // Decoder-Task der Bibliothek auf Kern 1: dort läuft sonst nur die Bedienung (Priorität 1 < 2).
+  // Kern 0 bleibt für WLAN, TLS und diesen Task. Auf Kern 0 teilte sich der Decoder die Rechenzeit
+  // mit WLAN/TLS und kam bei HE-AAC nicht hinterher (Hacken).
+  audio->setAudioTaskCore(1);
   audio->setVolumeSteps(VOL_MAX);
+  // Lautstärke wie beim C3: Amplitude ~ (Stufe/Max)^2, also 40*log10(t) dB.
+  // Die Standardkurve der Bibliothek liegt bei Stufe 9 von 20 erst bei -37 dB (viel zu leise).
+  audio->setVolumeCurve([](float t) { return t > 0.0f ? 40.0f * log10f(t) : -60.0f; });
   audio->setVolume(volume);
   audio->forceMono(true);                          // der MAX98357A gibt ohnehin (L+R)/2 aus
   audio->setConnectionTimeout(5000, 8000);
@@ -1164,7 +1187,16 @@ static void audioTask(void *) {
       winStart = nowMs;
       uint32_t br = s3Bitrate ? s3Bitrate : (run ? audio->getBitRate() : 0);
       dg.kbps = (uint16_t)(br / 1000);
-      dg.load = 0;                                   // Decoder läuft im Task der Bibliothek
+      // Echtzeit-Kontrolle: ausgegebene Frames gegen die Abtastrate der letzten 5 s
+      uint32_t fr = s3Frames; s3Frames = 0;
+      uint32_t sr = run ? audio->getSampleRate() : 0;
+      uint32_t rt = (sr && playState == PS_PLAYING) ? (uint32_t)((uint64_t)fr * 100 / (sr * 5ULL)) : 0;
+      dg.load = rt > 255 ? 255 : rt;
+      if (rt && rt < 97 && bufPct > 10)
+        dlog("[Audio] Decoder zu langsam: %lu %% Echtzeit, laengste Pause %lu ms, Anzeige %d",
+             (unsigned long)rt, (unsigned long)dg.maxGapMs, dispStyle);
+      lastMaxGap = dg.maxGapMs;
+      dg.maxGapMs = 0;
     }
     if (otaRunning && otaLastMs && nowMs - otaLastMs > 30000) {
       dlog("[OTA] seit 30 s keine Daten (bei %lu KB) -> Neustart", (unsigned long)(otaBytes / 1024));
@@ -2667,7 +2699,7 @@ void setup() {
   if (ssid.length()) ok = connectWifi(ssid, prefs.getString("pass", ""), true);
 
 #if RR_S3
-  xTaskCreate(audioTask, "audio", 16384, nullptr, 3, &audioTaskH);   // TLS-Handshake braucht Stack
+  xTaskCreatePinnedToCore(audioTask, "audio", 16384, nullptr, 3, &audioTaskH, 0);   // TLS braucht Stack; Kern 0, Decoder auf Kern 1
 #else
   xTaskCreate(audioTask, "audio", 12288, nullptr, 3, &audioTaskH);
 #endif
