@@ -9,6 +9,8 @@ v3: Lautsprecher 17 mm tief; ESP32-C3 mit Stiftleisten nach unten (Dupont-Stecke
 steht hochkant an der rechten Wand; Verstärker hängt in Schienen unter dem Deckel;
 Front ohne vertiefte Flächen, alles stützenfrei druckbar (Front auf dem Druckbett).
 
+v3.6: Rückwand passt auch für den ESP32-S3 SuperMini (Finger auf der Stiftseite nur noch mittig).
+
 Erzeugt:
   RetroRadio_Gehaeuse.3mf      Schale + Rückwand + 4 Tastenkappen, druckfertig ausgerichtet,
                                ZWEIFARBIG: Schriftzug und Tastensymbole sind eigene Teile
@@ -91,6 +93,7 @@ ESP_HOLD_DZ  = 1.0                 # Halter am Antennen-Ende 1 mm höher (Probed
 ESP_X_COMP   = 95.0                # Bauteilseite der Platine (x)
 ESP_Z0       = 9.5                 # Unterkante der Platine (über dem Schraubdom unten rechts)
 ESP_HDR      = 2.5                 # Kunststoff der Stiftleiste
+PIN_FREE     = 4.5                 # Rückwand-Finger Stiftseite: so weit von beiden Längskanten frei (Leisten + Dupont)
 DUPONT_L     = 14.0                # Dupont-Buchse
 ESP_Y0       = None                # wird unten aus der Gehäusetiefe berechnet
 USB_W, USB_T = 8.94, 3.26
@@ -356,7 +359,10 @@ def make_cover():
     ez0, ez1 = ESP_Z0, ESP_Z0 + ESP_W
     pcb_back = SHELL_D - 0.2 - USB_OVER
     yb = pcb_back - 0.8
-    cov = cov + box(xp - 0.15 - 1.2, xp - 0.15, yb, SHELL_D + 0.1, ez0 + 0.5, ez1 - 0.5)          # Stiftseite
+    # Stiftseite: nur in der Mitte zwischen den beiden Stiftleisten (Reihen 15,24 mm auseinander).
+    # Beim ESP32-S3 SuperMini (9 Pins je Seite) beginnen die Leisten direkt an der USB-Kante,
+    # ein durchgehender Finger stößt dort an Kunststoff und Dupont-Stecker.
+    cov = cov + box(xp - 0.15 - 1.2, xp - 0.15, yb, SHELL_D + 0.1, ez0 + PIN_FREE, ez1 - PIN_FREE)
     for (z0, z1) in [(ez0 + 0.5, ez0 + 3.5), (ez1 - 3.5, ez1 - 0.5)]:                             # Bauteilseite, neben USB
         cov = cov + box(xc + 0.15, xc + 0.15 + 1.2, yb, SHELL_D + 0.1, z0, z1)
     # USB-C-Ausschnitt mit Senkung (Wand dort 0,8 mm), Buchse liegt hochkant
