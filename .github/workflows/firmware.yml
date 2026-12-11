@@ -68,6 +68,7 @@ jobs:
           mkdir -p "$HOME/Arduino/libraries"
           git clone -q https://github.com/schreibfaul1/ESP32-audioI2S "$HOME/Arduino/libraries/ESP32-audioI2S"
           git -C "$HOME/Arduino/libraries/ESP32-audioI2S" checkout -q "$AUDIOI2S_COMMIT"
+          sh tools/patch_audioi2s.sh "$HOME/Arduino/libraries/ESP32-audioI2S"   # Opus/Vorbis aus (Platz)
           arduino-cli lib list
 
       - name: Kompilieren (ESP32-C3)
