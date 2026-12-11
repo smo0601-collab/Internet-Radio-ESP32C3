@@ -173,7 +173,7 @@ Hast du das WLAN per Tasten eingerichtet, erzeugt das Radio ein zufälliges Pass
 
 Oben stehen immer Senderanzeige, Start/Stopp und Lautstärke, darunter folgen Reiter:
 - **Sender:** Senderliste zum Antippen, WLAN-Signal und Puffer
-- **Liste:** Senderliste bearbeiten (hinzufügen, umbenennen, sortieren, löschen). Maximal 50 Sender, sie werden im Flash gespeichert.
+- **Liste:** Senderliste bearbeiten (hinzufügen, umbenennen, sortieren, löschen). Maximal 50 Sender, sie werden im Flash gespeichert. Darunter kannst du die Liste **exportieren** (.m3u, .txt, .json), etwa als Sicherung oder zum Übertragen auf ein zweites Radio, und **importieren**. Erkannt werden die eigene .txt (Name, Tab, URL), M3U/M3U8, PLS, CSV (Name;URL), JSON (auch Exporte von radio-browser.info) und Listen mit nur URLs. Du kannst die Liste ersetzen oder anhängen. Der Import landet zuerst im Editor, erst **Speichern** überträgt ihn ins Radio. Beim C3 werden https-Sender beim Import übersprungen.
 - **Anzeige:** Auswahl der 5 Anzeigen für den Radio-Bildschirm
 - **Zeiten:** **An- und Auszeit**, Schlaf-Timer, Standby. Zur Auszeit schaltet das Radio täglich entweder nur das Display ab oder geht ganz in Standby, zur Anzeit wieder an. Die Uhrzeit holt es sich per NTP aus dem Internet (Sommer-/Winterzeit automatisch). Bei abgeschaltetem Display schaltet ein Tastendruck es für 30 s ein.
 - **System:** Firmware-Update, WLAN ändern, Admin-Passwort ändern, Neustart. Für das Update die Datei `RetroRadio_<Version>_update.bin` aus den [Releases](../../releases) hochladen. Selbst kompiliert: in der Arduino-IDE *Sketch → Kompilierte Binärdatei exportieren* und die `RetroRadio.ino.bin` nehmen.
@@ -345,6 +345,7 @@ Bleibt ein Firmware-Update 30 Sekunden lang ohne neue Daten stehen, startet das 
 | Version | Änderungen |
 |---|---|
 | 2.0.0 | **ESP32-S3 SuperMini** zusätzlich zum C3: https, AAC/HE-AAC, FLAC, Playlisten (.m3u/.pls/.m3u8), ≈ 640 KB Puffer im PSRAM, echte Spektralanalyse für die Equalizer-Anzeige. Eigene Release-Dateien `…_S3_…`. |
+| 2.0.1 | Senderliste **exportieren und importieren** (Web-Oberfläche → Liste): Export als .m3u, .txt oder .json; Import von Textlisten, M3U/M3U8, PLS, CSV, JSON (auch radio-browser.info) und reinen URL-Listen, wahlweise ersetzen oder anhängen. Verdrahtungsplan für den ESP32-S3. |
 | 1.10.2 | Störgeräusch und Stille beim Senderwechsel behoben (I2S-Kanal wird angehalten statt weiterzulaufen). Absturz beim Start behoben: Zeitserver per IP-Adresse, keine gleichzeitigen DNS-Abfragen mehr. |
 | 1.10.1 | Absturz beim Senderwechsel behoben: Der I2S-Ausgang bleibt jetzt dauerhaft offen, statt bei jedem Wechsel mit 18 KB DMA-Puffer neu angelegt zu werden. Gefunden über den Speicherabzug von 1.9.3. |
 | 1.10.0 | Klangregler Bass/Mitten/Höhen (−10…+10 dB) am Radio (Menü → Klang) und in der Web-Oberfläche, Festkomma-Filter |

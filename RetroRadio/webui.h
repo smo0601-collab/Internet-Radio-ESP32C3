@@ -102,7 +102,13 @@ const char MAIN_HTML[] = R"HTML(<!DOCTYPE html><html lang="de"><head><meta chars
 <p class="small"><span id="fmt">&hellip;</span>. Tipp: radio-browser.info.</p>
 <ul class="ed" id="ed"></ul>
 <div class="row" style="margin-top:8px"><button class="alt" onclick="add()">+ Sender</button><button onclick="saveSt()">Speichern</button></div>
-<div class="msg" id="sm"></div></div></div>
+<div class="msg" id="sm"></div></div>
+<div class="card"><h2>Exportieren / Importieren</h2>
+<p class="small">Exportiert wird die Liste, wie sie gerade oben steht. Beim Import werden Textlisten (Name, Tab, URL), M3U/M3U8, PLS, CSV, JSON und reine URL-Listen erkannt. Danach erscheint die Liste oben. Erst mit <b>Speichern</b> landet sie im Radio.</p>
+<div class="row"><button class="alt" onclick="expSt('m3u')">Export .m3u</button><button class="alt" onclick="expSt('txt')">Export .txt</button><button class="alt" onclick="expSt('json')">Export .json</button></div>
+<div class="row" style="margin-top:8px"><input type="file" id="imf" accept=".m3u,.m3u8,.pls,.txt,.csv,.json,text/*,application/json"></div>
+<div class="row" style="margin-top:8px"><button onclick="impSt(0)">Importieren: Liste ersetzen</button><button class="alt" onclick="impSt(1)">Importieren: anhängen</button></div>
+<div class="msg" id="im"></div></div></div>
 
 <div class="tab" id="t-disp"><div class="card"><h2>Anzeige am Radio</h2>
 <div class="dsp" id="dsp"></div>
@@ -177,6 +183,36 @@ function drawEd(){$('ed').innerHTML=ST.map((s,i)=>'<li><div style="flex:1"><inpu
  '<button class="bad" onclick="ST.splice('+i+',1);drawEd()">&#10005;</button></li>').join('')}
 function mv(i,d){let j=i+d;if(j<0||j>=ST.length)return;[ST[i],ST[j]]=[ST[j],ST[i]];drawEd()}
 function add(){ST.push(['Neuer Sender','http://']);drawEd()}
+function dl(name,type,txt){let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([txt],{type:type}));a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},500)}
+function expSt(f){let L=ST.map(s=>[s[0].replace(/[\t\r\n]/g,' ').trim(),s[1].trim()]).filter(s=>s[1]),d=new Date(),n='RetroRadio_Sender_'+d.toISOString().slice(0,10);
+ if(f=='m3u')dl(n+'.m3u','audio/x-mpegurl','#EXTM3U\n'+L.map(s=>'#EXTINF:-1,'+s[0]+'\n'+s[1]).join('\n')+'\n');
+ else if(f=='json')dl(n+'.json','application/json',JSON.stringify(L.map(s=>({name:s[0],url:s[1]})),null,1));
+ else dl(n+'.txt','text/plain',L.map(s=>s[0]+'\t'+s[1]).join('\n')+'\n');
+ $('im').textContent=L.length+' Sender exportiert.'}
+function parseList(t){t=t.replace(/^﻿/,'').replace(/\r/g,'');let R=[],u=/^https?:\/\/\S+$/i,nm=x=>(x||'').replace(/[\t\n]/g,' ').trim();
+ let tt=t.trim();
+ if(tt[0]=='['||tt[0]=='{'){try{let j=JSON.parse(tt);if(!Array.isArray(j))j=j.stations||j.sender||Object.values(j).find(Array.isArray)||[];
+  j.forEach(e=>{if(typeof e=='string'){if(u.test(e.trim()))R.push(['',e.trim()]);return}
+   let url=e.url_resolved||e.url||e.stream||e.link||'';if(u.test(String(url).trim()))R.push([nm(e.name||e.title||e.titel),String(url).trim()])});return R}catch(x){}}
+ if(/^\[playlist\]/im.test(t)){let F={},N={};t.split('\n').forEach(l=>{let m=l.match(/^\s*(File|Title)(\d+)\s*=\s*(.*)$/i);if(m)(m[1].toLowerCase()=='file'?F:N)[m[2]]=m[3].trim()});
+  Object.keys(F).sort((a,b)=>a-b).forEach(k=>{if(u.test(F[k]))R.push([nm(N[k]),F[k]])});return R}
+ let name='';t.split('\n').forEach(l=>{l=l.trim();if(!l)return;
+  if(/^#EXTINF/i.test(l)){let c=l.indexOf(',');name=c>=0?l.slice(c+1):'';return}
+  if(l[0]=='#')return;
+  if(u.test(l)){R.push([nm(name),l]);name='';return}
+  let m=l.match(/^(.*?)[\t;,|]\s*"?(https?:\/\/[^\s"]+)"?\s*$/i)||l.match(/^"?(https?:\/\/[^\s";,]+)"?[\t;,|]\s*(.*)$/i);
+  if(m){if(/^"?https?:/i.test(m[1]))R.push([nm(m[2].replace(/^"|"$/g,'')),m[1].replace(/"/g,'')]);else R.push([nm(m[1].replace(/^"|"$/g,'')),m[2]])}});
+ return R}
+function impSt(app){let f=$('imf').files[0],m=$('im');if(!f){m.textContent='Bitte zuerst eine Datei wählen.';return}
+ if(f.size>200000){m.textContent='Die Datei ist zu groß.';return}
+ f.text().then(t=>{let R=parseList(t),https=!S.chip||S.chip.indexOf('S3')<0,skip=0;
+  R=R.filter(s=>{if(https&&/^https:/i.test(s[1])){skip++;return false}return s[1].length<=250});
+  R.forEach(s=>{if(!s[0]){try{s[0]=new URL(s[1]).hostname.replace(/^www\./,'')}catch(x){s[0]='Sender'}}s[0]=s[0].slice(0,40)});
+  if(!R.length){m.textContent='In der Datei wurden keine passenden Sender gefunden.'+(skip?' '+skip+' https-Sender übersprungen (geht nur mit dem ESP32-S3).':'');return}
+  let neu=app?ST.concat(R):R,cut=0;if(neu.length>50){cut=neu.length-50;neu=neu.slice(0,50)}
+  ST=neu.map(s=>[s[0],s[1]]);drawEd();
+  m.textContent=R.length+' Sender '+(app?'angehängt':'übernommen')+(skip?', '+skip+' https-Sender übersprungen (nur ESP32-S3)':'')+(cut?', '+cut+' abgeschnitten (höchstens 50)':'')+'. Bitte prüfen und oben auf Speichern tippen.';
+  $('sm').textContent='Noch nicht gespeichert.'})}
 function saveSt(){let b=ST.map(s=>s[0].replace(/[\t\n]/g,' ').trim()+'\t'+s[1].trim()).join('\n');
  fetch('/api/stations',{method:'POST',headers:{'Content-Type':'text/plain'},body:b}).then(r=>r.text().then(t=>{$('sm').textContent=t;if(r.ok)loadSt()}))}
 function upd(){let f=$('fw').files[0],m=$('um');if(!f){m.textContent='Bitte Datei wählen';return}

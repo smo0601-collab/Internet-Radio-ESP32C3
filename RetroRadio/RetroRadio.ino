@@ -66,7 +66,7 @@
 #include <ArduinoOTA.h>
 #include <LittleFS.h>
 #include <vector>
-#define FW_VERSION "2.0.0"
+#define FW_VERSION "2.0.1"
 #include "webui.h"
 
 // ---- Zielchip: ESP32-C3 (ESP8266Audio, nur MP3/http) oder ESP32-S3 mit PSRAM
