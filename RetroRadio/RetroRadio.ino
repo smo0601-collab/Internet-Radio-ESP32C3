@@ -513,7 +513,7 @@ static void addLine(String &t, const char *fmt, ...) {
 #define RR_CPUSTATS 0
 #warning "RetroRadio: keine FreeRTOS-Laufzeitstatistik - CPU-Zeile in der Diagnose bleibt leer"
 #endif
-String cpuLine = "noch keine Messung";
+String cpuLine = RR_CPUSTATS ? "noch keine Messung" : "nicht verfuegbar (FreeRTOS-Statistik fehlt)";
 static void cpuStatsUpdate() {
 #if RR_CPUSTATS
   const int MAXT = 40;
