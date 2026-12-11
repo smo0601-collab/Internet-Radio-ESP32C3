@@ -66,7 +66,7 @@
 #include <ArduinoOTA.h>
 #include <LittleFS.h>
 #include <vector>
-#define FW_VERSION "2.0.6"
+#define FW_VERSION "2.1.0"
 #include "webui.h"
 
 // ---- Zielchip: ESP32-C3 (ESP8266Audio, nur MP3/http) oder ESP32-S3 mit PSRAM
@@ -237,8 +237,11 @@ volatile uint32_t lvlCnt = 0;
                        if (c_ >= 65536) { c_ >>= 1; s_ >>= 1; }  /* nicht überlaufen */  \
                        lvlSum = s_; lvlCnt = c_; } while (0)
 int8_t   scopeBuf[256];            // jeder 3. Abtastwert (Oszilloskop)
+int16_t  fftRing[512];             // jeder 2. Abtastwert, Mono (eigene Frequenzanalyse, ~22 kHz)
+volatile uint16_t fftPos = 0;
+#define fftPush(v) do { fftRing[fftPos & 511] = (int16_t)(v); fftPos = (fftPos + 1) & 511; } while (0)
 volatile uint8_t scopePos = 0;
-uint8_t  specBar[16], specPk[16];  // echtes Spektrum 0..255 (nur S3)
+uint8_t  specBar[16], specPk[16];  // Spektrum 0..255 (eigene FFT auf dem Anzeige-Kern, beide Chips)
 volatile uint8_t  specN = 0;
 volatile uint32_t specAt = 0;      // millis() der letzten Spektrum-Daten
 const char *audioCodec = "MP3";    // aktueller Codec (S3: vom Decoder)
@@ -276,9 +279,10 @@ int8_t   schedLast = -1;            // zuletzt erkannter Zustand: 0 = An-Zeit, 1
 bool     dispSleep = false;         // Display laut Zeitplan aus
 uint32_t dispWakeUntil = 0;         // per Taste kurz eingeschaltet
 // Anzeige-Stil des Radio-Bildschirms
-#define DISP_N 6
+#define DISP_N 12
 uint8_t  dispStyle = 0;             // 0 Klassisch, 1 VU-Meter, 2 Equalizer, 3 Oszilloskop, 4 Welle
-const char *DISP_NAMES[DISP_N] = { "Klassisch", "VU-Meter", "Equalizer", "Oszilloskop", "Welle", "Klangfigur" };
+const char *DISP_NAMES[DISP_N] = { "Klassisch", "VU-Meter", "Equalizer", "Oszilloskop", "Welle", "Klangfigur",
+                                    "Magisches Auge", "Kassette", "Lautsprecher", "Sternenflug", "Wasserfall", "Kreis-Spektrum" };
 bool standby    = false;
 uint32_t saveAt = 0;
 
@@ -666,6 +670,7 @@ struct Biquad {
 };
 
 class LevelI2S : public AudioOutputI2S {
+  uint8_t  fdec = 0;                                     // jeden 2. Abtastwert in die FFT
 public:
   uint8_t  dec = 0;
   int      rate = 44100;
@@ -737,6 +742,7 @@ public:
       if (b > a) a = b;
       if (a > lvlPeak) lvlPeak = a;
       lvlAdd(a);
+      if (fdec ^= 1) fftPush(((int32_t)s[0] + s[1]) >> 1);
       if (eqDirty) updateEq();
       if (eqOn) {
         int32_t m = (((int32_t)s[0] + s[1]) * pre) >> 1;     // Mono, Q8
@@ -1063,7 +1069,7 @@ static uint32_t   s3PlayAt = 0;           // seit wann gespielt wird (Echtzeit-M
 static volatile uint32_t s3Frames = 0;    // ausgegebene Stereo-Frames (Echtzeit-Kontrolle)
 static volatile uint32_t s3LastOut = 0;   // micros() der letzten Ausgabe an den Verstärker
 void audio_process_raw_samples(int32_t *buff, int16_t n) {
-  static uint8_t dec = 0;
+  static uint8_t dec = 0, fdec = 0;
   uint32_t now = micros();
   if (s3LastOut && playState == PS_PLAYING && bufPct > 3) {   // Lücke in der Ausgabe = hörbarer Aussetzer
     uint32_t gap = (now - s3LastOut) / 1000;
@@ -1080,6 +1086,7 @@ void audio_process_raw_samples(int32_t *buff, int16_t n) {
     if (a > pk) pk = a;
     lvlAdd(a);
     if (++dec >= 3) { dec = 0; scopeBuf[scopePos++] = (int8_t)(((l + r) / 2) >> 8); }
+    if (fdec ^= 1) fftPush((l + r) >> 1);
   }
   lvlPeak = pk;
 }
@@ -1200,7 +1207,7 @@ static void audioTask(void *) {
     }
     audioReqPending = uxQueueMessagesWaiting(audioQ) > 0;
     if (eqDirty) { eqDirty = false; applyTone(); }
-    audio->settings.SPECTRUM = (dispStyle == 2);     // FFT nur rechnen, wenn der Equalizer zu sehen ist
+    audio->settings.SPECTRUM = false;                // Spektrum rechnet die Anzeige selbst (Kern 1), nicht der Decoder
 
     if (release) {                                   // Firmware-Update
       want = -1;
@@ -1524,16 +1531,113 @@ static float audioLevel() {
 }
 
 // ---- Stil 1: analoges VU-Meter
-static void drawVU() {
-  drawStatusBar();
-  static float needle = 0;
-  audioLevel();                                                    // Spitzenwert zurücksetzen
-  // Wie ein echtes VU-Meter: Mittelwert statt Spitze. Spitzen von Radiomusik liegen fast immer
-  // knapp unter 0 dBFS (Zeiger klebt oben), der Mittelwert schwankt mit der Musik.
+// Schnelle Winkelfunktionen über eine Tabelle (1024 Stützstellen, für Grafik genau genug)
+static float sinTab[1024];
+static bool  sinTabOk = false;
+static float fsin(float x) {
+  if (!sinTabOk) { for (int i = 0; i < 1024; i++) sinTab[i] = sinf(i * 2 * PI / 1024); sinTabOk = true; }
+  int i = (int)lrintf(x * (1024 / (2 * PI)));
+  return sinTab[i & 1023];
+}
+static float fcos(float x) { return fsin(x + PI / 2); }
+
+// Mittelwert-Pegel seit dem letzten Aufruf in dBFS (VU-Meter, Magisches Auge, Lautsprecher)
+static float avgLevelDb() {
+  audioLevel();                                    // Spitzenwert zurücksetzen
   uint32_t c = lvlCnt, sm = lvlSum;
   lvlSum = 0; lvlCnt = 0;
   float m = (playState == PS_PLAYING && c) ? (float)sm / c / 32768.0f : 0;
-  float db = m > 0.00003f ? 20.0f * log10f(m) + 8.0f : -60;      // 0 VU = Mittelwert -8 dBFS
+  return m > 0.00003f ? 20.0f * log10f(m) : -90;
+}
+// Spitzenpegel 0..1 (-36..0 dBFS)
+static float peakLevel01() {
+  float l = audioLevel();
+  return l > 0.0001f ? constrain((20.0f * log10f(l) + 36.0f) / 36.0f, 0.0f, 1.0f) : 0;
+}
+// Schlag-Erkennung: Pegel deutlich über seinem gleitenden Mittel
+struct Beat {
+  float avg = 0.1f, amp = 0;
+  uint32_t last = 0;
+  bool step(float v, uint32_t gap) {
+    avg += (v - avg) * 0.05f;
+    amp += (v - amp) * 0.3f;
+    uint32_t n = millis();
+    if (playState == PS_PLAYING && v > avg * 1.15f + 0.04f && n - last > gap) { last = n; return true; }
+    return false;
+  }
+};
+
+// ---- Eigene Frequenzanalyse: 256-Punkt-FFT über die letzten ~12 ms (22 kHz, Hann-Fenster),
+// 32 Bänder (unten je ein FFT-Bin à 86 Hz, oben logarithmisch bis 11 kHz). Läuft in der
+// Anzeige-Schleife, also auf dem Kern ohne Decoder. Füllt spec32 sowie specBar/specPk (16 Bänder).
+float spec32[32];
+static void spectrumUpdate() {
+  const int N = 256;
+  static float re[N], im[N], win[N], cs[N / 2], sn[N / 2];
+  static uint8_t brv[N];
+  static int edge[33];
+  static float pk[16];
+  static uint8_t hold[16];
+  static bool init = false;
+  if (!init) {
+    init = true;
+    for (int i = 0; i < N; i++) {
+      win[i] = 0.5f - 0.5f * cosf(2 * PI * i / (N - 1));
+      uint8_t b = 0;
+      for (int k = 0; k < 8; k++) if (i & (1 << k)) b |= 1 << (7 - k);
+      brv[i] = b;
+    }
+    for (int i = 0; i < N / 2; i++) { cs[i] = cosf(2 * PI * i / N); sn[i] = -sinf(2 * PI * i / N); }
+    edge[0] = 1;
+    for (int k = 1; k <= 32; k++) edge[k] = max((int)lrintf(powf(128.0f, k / 32.0f)), edge[k - 1] + 1);
+    for (int k = 0; k <= 32; k++) edge[k] = min(edge[k], 128 - (32 - k));
+    edge[32] = 128;
+  }
+  bool playing = playState == PS_PLAYING;
+  if (playing) {
+    uint16_t end = fftPos;
+    for (int i = 0; i < N; i++) { int j = brv[i]; re[j] = fftRing[(end - N + i) & 511] * win[i]; im[j] = 0; }
+    for (int len = 2; len <= N; len <<= 1) {
+      int half = len >> 1, step = N / len;
+      for (int i = 0; i < N; i += len)
+        for (int k = 0; k < half; k++) {
+          float wr = cs[k * step], wi = sn[k * step];
+          int a = i + k, b = a + half;
+          float tr = re[b] * wr - im[b] * wi, ti = re[b] * wi + im[b] * wr;
+          re[b] = re[a] - tr; im[b] = im[a] - ti;
+          re[a] += tr;        im[a] += ti;
+        }
+    }
+  }
+  for (int k = 0; k < 32; k++) {
+    float v = 0;
+    if (playing) {
+      float p = 0;
+      for (int b = edge[k]; b < edge[k + 1]; b++) p += re[b] * re[b] + im[b] * im[b];
+      // Vollaussteuerung (Sinus 0 dBFS) ~126 dB; Anzeige 50 dB tief, Höhen etwas angehoben
+      float db = 10.0f * log10f(p + 1.0f) + k * 0.35f;
+      v = constrain((db - 72.0f) / 50.0f, 0.0f, 1.0f);
+    }
+    spec32[k] = v > spec32[k] ? v : max(v, spec32[k] - 0.07f);
+  }
+  for (int i = 0; i < 16; i++) {
+    float v = max(spec32[2 * i], spec32[2 * i + 1]);
+    if (v >= pk[i]) { pk[i] = v; hold[i] = 8; }
+    else if (hold[i]) hold[i]--;
+    else pk[i] = max(0.0f, pk[i] - 0.03f);
+    specBar[i] = (uint8_t)(v * 255);
+    specPk[i] = (uint8_t)(pk[i] * 255);
+  }
+  specN = 16;
+  specAt = millis();
+}
+
+static void drawVU() {
+  drawStatusBar();
+  static float needle = 0;
+  // Wie ein echtes VU-Meter: Mittelwert statt Spitze. Spitzen von Radiomusik liegen fast immer
+  // knapp unter 0 dBFS (Zeiger klebt oben), der Mittelwert schwankt mit der Musik.
+  float db = avgLevelDb() + 8.0f;                                  // 0 VU = Mittelwert -8 dBFS
   float target = constrain((db + 30.0f) / 33.0f, 0.0f, 1.0f);     // -30 dB .. +3 dB
   needle += (target - needle) * (target > needle ? 0.6f : 0.3f);   // flink, aber ohne Zittern
   const int cx = 64, cy = 92, r = 78;
@@ -1681,11 +1785,12 @@ static void drawFigure() {
   for (int i = 0; i < N; i++) {
     {
       float u = (px[i] - X0) / (X1 - X0), w = (py[i] - Y0) / (float)(Y1 - Y0);
-      float cnu = cosf(n * u), cmu = cosf(m * u), cnw = cosf(n * w), cmw = cosf(m * w);
+      // Tabellen statt cosf/sinf: der C3 hat keine Gleitkomma-Einheit (320 Körnchen x 8 Winkel je Bild)
+      float cnu = fcos(n * u), cmu = fcos(m * u), cnw = fcos(n * w), cmw = fcos(m * w);
       float f = cnu * cmw - cmu * cnw;                 // Auslenkung der Platte an dieser Stelle
       // Gradient in Pixeln; ein halber Newton-Schritt Richtung Knotenlinie (dort ist es ruhig)
-      float gx = (-n * sinf(n * u) * cmw + m * sinf(m * u) * cnw) / (X1 - X0);
-      float gy = (-m * cnu * sinf(m * w) + n * cmu * sinf(n * w)) / (float)(Y1 - Y0);
+      float gx = (-n * fsin(n * u) * cmw + m * fsin(m * u) * cnw) / (X1 - X0);
+      float gy = (-m * cnu * fsin(m * w) + n * cmu * fsin(n * w)) / (float)(Y1 - Y0);
       float g2 = gx * gx + gy * gy + 1e-4f;
       float sx = -0.5f * f * gx / g2, sy = -0.5f * f * gy / g2;
       float lim = 3.0f, len = sqrtf(sx * sx + sy * sy);
@@ -1704,15 +1809,235 @@ static void drawFigure() {
   if (!drawVolumeBar()) drawTitleRow(52, 62);
 }
 
+// ---- Stil 6: Magisches Auge. Die grün leuchtende Abstimmanzeige alter Röhrenradios: der dunkle
+// Schattenfächer schließt sich, je kräftiger das Signal (hier: der Mittelwert der Musik).
+static void drawEye() {
+  drawStatusBar();
+  const int cx = 64, cy = 31, R = 18;
+  static float open = 0;
+  float db = avgLevelDb();                              // erst lesen: constrain() ist ein Makro
+  float target = constrain((db + 30.0f) / 26.0f, 0.0f, 1.0f);
+  open += (target - open) * (target > open ? 0.55f : 0.2f);
+  u8g2.drawCircle(cx, cy, R + 2);                       // Fassung
+  u8g2.drawDisc(cx, cy, R);                             // Leuchtschirm
+  u8g2.setDrawColor(0);
+  float ha = (3.0f + 80.0f * (1.0f - open)) * PI / 180; // halber Schattenwinkel oben und unten
+  for (int side = 0; side < 2; side++) {
+    float base = side ? PI : 0;
+    for (float a = -ha; a < ha; a += 0.1f) {
+      float b = min(a + 0.1f, ha);
+      u8g2.drawTriangle(cx, cy,
+        cx + (int)lrintf((R + 1) * sinf(base + a)), cy - (int)lrintf((R + 1) * cosf(base + a)),
+        cx + (int)lrintf((R + 1) * sinf(base + b)), cy - (int)lrintf((R + 1) * cosf(base + b)));
+    }
+  }
+  for (int a = 0; a < 360; a += 30) {                   // feine Segmente im Leuchtschirm
+    float r = a * PI / 180;
+    u8g2.drawLine(cx + (int)(8 * cosf(r)), cy + (int)(8 * sinf(r)), cx + (int)(R * cosf(r)), cy + (int)(R * sinf(r)));
+  }
+  u8g2.drawDisc(cx, cy, 6);                             // Abdeckkappe in der Mitte
+  u8g2.setDrawColor(1);
+  u8g2.drawCircle(cx, cy, 6);
+  u8g2.setFont(u8g2_font_4x6_tf);                       // Beschriftung wie auf einer Röhrenradio-Front
+  u8g2.drawStr(4, 28, "ABSTIMM-");
+  u8g2.drawStr(4, 35, "ANZEIGE");
+  u8g2.drawStr(96, 28, "EM 84");
+  char pc[8]; snprintf(pc, sizeof(pc), "%3d %%", (int)(open * 100));
+  u8g2.drawStr(96, 35, pc);
+  if (!drawVolumeBar()) drawTitleRow(52, 62);
+}
+
+// ---- Stil 7: Kassette. Spulen drehen sich, das Band wandert in 10 Minuten von links nach rechts
+// (danach "Seite B"), Zählwerk läuft, Pegelstreifen auf dem Etikett.
+static void drawCassette() {
+  drawStatusBar();
+  static float ang = 0; static uint32_t lastMs = 0, t0 = 0;
+  uint32_t now = millis();
+  float dt = lastMs ? constrain((now - lastMs) / 1000.0f, 0.0f, 0.3f) : 0; lastMs = now;
+  bool playing = playState == PS_PLAYING;
+  if (!t0) t0 = now;
+  float prog = ((now - t0) % 600000UL) / 600000.0f;     // 10 min je Seite
+  float rl = 12 - 6 * prog, rr = 6 + 6 * prog;          // Bandwickel links/rechts
+  const int lx = 40, rx = 88, cy = 29;
+  if (playing) ang += dt * 5.0f;                        // Drehwinkel (Wickel innen schneller)
+  u8g2.drawRFrame(8, 11, 112, 41, 4);                   // Gehäuse
+  u8g2.drawLine(30, 51, 35, 45); u8g2.drawLine(35, 45, 93, 45); u8g2.drawLine(93, 45, 98, 51);
+  u8g2.drawDisc(46, 48, 1); u8g2.drawDisc(82, 48, 1);   // Führungslöcher
+  u8g2.drawCircle(12, 15, 1); u8g2.drawCircle(115, 15, 1); u8g2.drawCircle(12, 47, 1); u8g2.drawCircle(115, 47, 1);
+  u8g2.drawRFrame(13, 13, 102, 30, 2);                  // Etikett
+  u8g2.setFont(u8g2_font_4x6_tf);
+  u8g2.setClipWindow(15, 13, 72, 21);
+  u8g2.drawUTF8(16, 19, curName());
+  u8g2.setMaxClipWindow();
+  float v = peakLevel01();                              // Pegelstreifen oben rechts
+  int pw = (int)(v * 36);
+  u8g2.drawFrame(75, 15, 38, 4);
+  if (pw > 0) u8g2.drawBox(76, 16, pw, 2);
+  u8g2.drawStr(16, 41, ((now - t0) / 600000UL) % 2 ? "B" : "A");   // Seite
+  char cnt[6]; snprintf(cnt, sizeof(cnt), "%03u", (unsigned)(((now - t0) / 1000) % 1000));
+  u8g2.drawStr(100, 41, cnt);
+  // Sichtfenster mit den Wickeln
+  const int wx0 = 24, wx1 = 104, wy0 = 22, wy1 = 37;
+  u8g2.drawFrame(wx0 - 1, wy0 - 1, wx1 - wx0 + 2, wy1 - wy0 + 2);
+  u8g2.setClipWindow(wx0, wy0, wx1, wy1);
+  const int cxs[2] = { lx, rx }; const float rs[2] = { rl, rr };
+  for (int k = 0; k < 2; k++) {
+    int x = cxs[k];
+    u8g2.drawDisc(x, cy, (int)rs[k]);                    // Bandwickel
+    u8g2.setDrawColor(0); u8g2.drawDisc(x, cy, 4); u8g2.setDrawColor(1);
+    u8g2.drawCircle(x, cy, 4);                           // Spulenkern
+    float a0 = ang * (8.0f / rs[k]) + k;                 // kleiner Wickel dreht schneller
+    for (int z = 0; z < 6; z++) {                        // Mitnehmerzähne
+      float a = a0 + z * PI / 3;
+      u8g2.drawLine(x + (int)lrintf(2 * cosf(a)), cy + (int)lrintf(2 * sinf(a)),
+                    x + (int)lrintf(4 * cosf(a)), cy + (int)lrintf(4 * sinf(a)));
+    }
+  }
+  u8g2.setMaxClipWindow();
+  if (!drawVolumeBar()) drawTitleRow(53, 62);
+}
+
+// ---- Stil 8: Lautsprecher. Die Membran pumpt mit dem Pegel nach vorn, bei Schlägen laufen
+// Schallwellen als Ringe nach außen.
+static void drawSpeaker() {
+  drawStatusBar();
+  const int cx = 64, cy = 31;
+  static Beat bt;
+  static float pump = 0;
+  static float ringR[6]; static int nRing = 0;
+  static uint32_t lastMs = 0;
+  uint32_t now = millis();
+  float dt = lastMs ? constrain((now - lastMs) / 1000.0f, 0.0f, 0.3f) : 0; lastMs = now;
+  float db = avgLevelDb();                              // erst lesen: constrain() ist ein Makro
+  float target = constrain((db + 28.0f) / 22.0f, 0.0f, 1.0f);
+  pump += (target - pump) * (target > pump ? 0.7f : 0.35f);
+  if (bt.step(peakLevel01(), 250) && nRing < 6) ringR[nRing++] = 20;
+  u8g2.setClipWindow(0, 11, 127, 51);
+  for (int i = 0; i < nRing; ) {                          // Schallwellen (in die Breite gezogen)
+    ringR[i] += dt * 55.0f;
+    if (ringR[i] > 90) { ringR[i] = ringR[--nRing]; continue; }
+    int r = (int)ringR[i];
+    u8g2.drawEllipse(cx, cy, r * 3 / 2, r, U8G2_DRAW_ALL);
+    if (ringR[i] < 45) u8g2.drawEllipse(cx, cy, r * 3 / 2 + 2, r + 1, U8G2_DRAW_ALL);
+    i++;
+  }
+  u8g2.setMaxClipWindow();
+  u8g2.setDrawColor(0); u8g2.drawDisc(cx, cy, 21); u8g2.setDrawColor(1);
+  u8g2.drawCircle(cx, cy, 21);                           // Korb
+  u8g2.drawCircle(cx, cy, 19);                           // Sicke
+  for (int k = 0; k < 4; k++) {                          // Schrauben
+    float a = PI / 4 + k * PI / 2;
+    u8g2.drawPixel(cx + (int)(20 * cosf(a)), cy + (int)(20 * sinf(a)));
+  }
+  int p = (int)lrintf(pump * 3);                         // Membran kommt näher = wird größer
+  u8g2.drawCircle(cx, cy, 15 + p / 2);
+  u8g2.drawCircle(cx, cy, 11 + p);
+  u8g2.drawDisc(cx, cy, 5 + p);                          // Staubschutzkappe
+  u8g2.setDrawColor(0); u8g2.drawPixel(cx - 2, cy - 2); u8g2.drawPixel(cx - 1, cy - 2); u8g2.setDrawColor(1);
+  if (!drawVolumeBar()) drawTitleRow(52, 62);
+}
+
+// ---- Stil 9: Sternenflug. Sterne kommen aus der Tiefe auf einen zu; Tempo nach Pegel,
+// bei Schlägen ein Warp-Stoß mit langen Lichtstreifen.
+static void drawStars() {
+  drawStatusBar();
+  struct Star { float x, y, z; };
+  const int N = 70, cx = 64, cy = 31;
+  static Star st[N];
+  static bool init = false;
+  static Beat bt;
+  static float warp = 0;
+  static uint32_t lastMs = 0;
+  auto fresh = [](Star &s, bool far) {
+    s.x = ((int)(esp_random() % 2001) - 1000) / 1000.0f;
+    s.y = ((int)(esp_random() % 2001) - 1000) / 1000.0f;
+    s.z = far ? 1.0f : 0.05f + (esp_random() % 950) / 1000.0f;
+  };
+  if (!init) { init = true; for (int i = 0; i < N; i++) fresh(st[i], false); }
+  uint32_t now = millis();
+  float dt = lastMs ? constrain((now - lastMs) / 1000.0f, 0.0f, 0.3f) : 0; lastMs = now;
+  float v = peakLevel01();
+  if (bt.step(v, 400)) warp = 1.0f;
+  warp *= 0.85f;
+  float speed = playState == PS_PLAYING ? 0.12f + bt.amp * 0.6f + warp * 1.6f : 0.04f;
+  u8g2.setClipWindow(0, 11, 127, 51);
+  for (int i = 0; i < N; i++) {
+    float pz = st[i].z;
+    st[i].z -= speed * dt;
+    if (st[i].z <= 0.03f) { fresh(st[i], true); continue; }
+    int x = cx + (int)(st[i].x / st[i].z * 30), y = cy + (int)(st[i].y / st[i].z * 14);
+    if (x < -10 || x > 138 || y < 0 || y > 62) { fresh(st[i], true); continue; }
+    int px = cx + (int)(st[i].x / pz * 30), py = cy + (int)(st[i].y / pz * 14);
+    bool in = px >= 0 && px < 128 && py >= 11 && py <= 51 && x >= 0 && x < 128 && y >= 11 && y <= 51;
+    if (speed > 0.45f && in) u8g2.drawLine(px, py, x, y); // Lichtstreifen (nur ganz im Bild: keine negativen Koordinaten)
+    else if (st[i].z < 0.25f) u8g2.drawBox(x, y, 2, 2);   // nahe Sterne größer
+    else u8g2.drawPixel(x, y);
+  }
+  u8g2.setMaxClipWindow();
+  if (!drawVolumeBar()) drawTitleRow(52, 62);
+}
+
+// ---- Stil 10: Wasserfall. Das Spektrum läuft von oben nach unten durch (oben = jetzt, unten
+// ~3 s alt); Helligkeit als gerastertes Muster. Bass links, Höhen rechts.
+static void drawWaterfall() {
+  drawStatusBar();
+  const int H = 40, Y0 = 11;
+  static uint8_t hist[H][32];
+  static uint8_t head = 0;
+  static const uint8_t BAYER[4][4] = { {0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5} };
+  head = (head + 1) % H;
+  for (int k = 0; k < 32; k++) hist[head][k] = (uint8_t)(spec32[k] * 16.9f);
+  for (int r = 0; r < H; r++) {
+    const uint8_t *row = hist[(head + H - r) % H];
+    int y = Y0 + r;
+    for (int x = 0; x < 128; x++) if (row[x >> 2] > BAYER[y & 3][x & 3]) u8g2.drawPixel(x, y);
+  }
+  if (!drawVolumeBar()) drawTitleRow(52, 62);
+}
+
+// ---- Stil 11: Kreis-Spektrum. 32 Strahlen um ein Oval, gespiegelt (Bass oben, Höhen unten),
+// mit Spitzenpunkten; in der Mitte die Uhrzeit.
+static void drawCircleSpec() {
+  drawStatusBar();
+  const int cx = 64, cy = 31;
+  const float rx = 22, ry = 10;
+  u8g2.setClipWindow(0, 11, 127, 51);
+  for (int k = 0; k < 32; k++) {
+    int band = k < 16 ? k : 31 - k;                      // links und rechts gespiegelt
+    float a = -PI / 2 + (k + 0.5f) * 2 * PI / 32;
+    float ca = cosf(a), sa = sinf(a);
+    float l = specBar[band] / 255.0f, p = specPk[band] / 255.0f;
+    int x0 = cx + (int)lrintf(ca * (rx + 2)), y0 = cy + (int)lrintf(sa * (ry + 1));
+    int x1 = cx + (int)lrintf(ca * (rx + 2 + l * 38)), y1 = cy + (int)lrintf(sa * (ry + 1 + l * 9));
+    u8g2.drawLine(x0, y0, x1, y1);
+    if (fabsf(ca) > 0.3f) u8g2.drawLine(x0, y0 + 1, x1, y1 + 1);   // seitliche Strahlen kräftiger
+    u8g2.drawPixel(cx + (int)lrintf(ca * (rx + 4 + p * 38)), cy + (int)lrintf(sa * (ry + 2 + p * 9)));
+  }
+  u8g2.setMaxClipWindow();
+  u8g2.drawEllipse(cx, cy, (int)rx, (int)ry, U8G2_DRAW_ALL);
+  struct tm t; char tb[8] = "--:--";
+  if (getLocalTime(&t, 0) && t.tm_year >= 120) snprintf(tb, sizeof(tb), "%02d:%02d", t.tm_hour, t.tm_min);
+  u8g2.setFont(u8g2_font_6x10_tf);
+  u8g2.drawStr(cx - u8g2.getStrWidth(tb) / 2, cy + 4, tb);
+  if (!drawVolumeBar()) drawTitleRow(52, 62);
+}
+
 static void drawClassic();
 static void drawRadio() {
   if (pendingStation >= 0 || dispStyle == 0) { drawClassic(); return; }   // beim Senderwechsel immer die Skala
+  if (dispStyle == 2 || dispStyle == 10 || dispStyle == 11) spectrumUpdate();
   switch (dispStyle) {
     case 1: drawVU(); break;
     case 2: drawEQ(); break;
     case 3: drawScope(); break;
     case 4: drawWave(); break;
-    default: drawFigure(); break;
+    case 5: drawFigure(); break;
+    case 6: drawEye(); break;
+    case 7: drawCassette(); break;
+    case 8: drawSpeaker(); break;
+    case 9: drawStars(); break;
+    case 10: drawWaterfall(); break;
+    default: drawCircleSpec(); break;
   }
 }
 

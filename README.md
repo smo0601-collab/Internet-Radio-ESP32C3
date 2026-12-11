@@ -12,7 +12,7 @@ Ein kleines Internetradio im Stil der 50er-Jahre mit ESP32-C3 SuperMini, 0,96"-O
 - **Großer Stream-Puffer** (bis 64 KB ≈ 4 s): puffert vor dem Start vor und überbrückt WLAN-Aussetzer von mehreren Sekunden
 - Bedienung über die 4 Tasten des Display-Moduls (^ v # \*)
 - **Einrichtung per Handy:** Hotspot „RetroRadio-Setup“ mit Einrichtungsseite, alternativ WLAN-Eingabe per Tasten
-- **6 Anzeigen** für den Radio-Bildschirm: Klassisch, VU-Meter, Equalizer, Oszilloskop, Welle, Klangfigur. Fünf davon bewegen sich mit der Musik. Alle zeigen oben Uhrzeit, Datum und WLAN-Stärke.
+- **12 Anzeigen** für den Radio-Bildschirm: Klassisch, VU-Meter, Equalizer, Oszilloskop, Welle, Klangfigur, Magisches Auge, Kassette, Lautsprecher, Sternenflug, Wasserfall, Kreis-Spektrum. Elf davon bewegen sich mit der Musik. Alle zeigen oben Uhrzeit, Datum und WLAN-Stärke.
 - **Web-Oberfläche** mit Admin-Passwort: Sender bearbeiten, Lautstärke, Anzeige, An-/Auszeit, Schlaf-Timer, WLAN und Passwort ändern
 - **Updates ohne Kabel:** direkt aus der Arduino IDE über WLAN oder als .bin-Upload in der Web-Oberfläche
 - Kompaktes Retro-Gehäuse mit gelochtem Lautsprechergrill, Display-Fenster und **4 losen Tastenkappen**, Halterungen für alle Platinen, ohne Stützen druckbar
@@ -174,7 +174,7 @@ Hast du das WLAN per Tasten eingerichtet, erzeugt das Radio ein zufälliges Pass
 Oben stehen immer Senderanzeige, Start/Stopp und Lautstärke, darunter folgen Reiter:
 - **Sender:** Senderliste zum Antippen, WLAN-Signal und Puffer
 - **Liste:** Senderliste bearbeiten (hinzufügen, umbenennen, sortieren, löschen). Maximal 50 Sender, sie werden im Flash gespeichert. Darunter kannst du die Liste **exportieren** (.m3u, .txt, .json), etwa als Sicherung oder zum Übertragen auf ein zweites Radio, und **importieren**. Erkannt werden die eigene .txt (Name, Tab, URL), M3U/M3U8, PLS, CSV (Name;URL), JSON (auch Exporte von radio-browser.info) und Listen mit nur URLs. Du kannst die Liste ersetzen oder anhängen. Der Import landet zuerst im Editor, erst **Speichern** überträgt ihn ins Radio. Beim C3 werden https-Sender beim Import übersprungen.
-- **Anzeige:** Auswahl der 6 Anzeigen für den Radio-Bildschirm
+- **Anzeige:** Auswahl der 12 Anzeigen für den Radio-Bildschirm
 - **Zeiten:** **An- und Auszeit**, Schlaf-Timer, Standby. Zur Auszeit schaltet das Radio täglich entweder nur das Display ab oder geht ganz in Standby, zur Anzeit wieder an. Die Uhrzeit holt es sich per NTP aus dem Internet (Sommer-/Winterzeit automatisch). Bei abgeschaltetem Display schaltet ein Tastendruck es für 30 s ein.
 - **System:** Firmware-Update, WLAN ändern, Admin-Passwort ändern, Neustart. Für das Update die Datei `RetroRadio_<Version>_update.bin` aus den [Releases](../../releases) hochladen. Selbst kompiliert: in der Arduino-IDE *Sketch → Kompilierte Binärdatei exportieren* und die `RetroRadio.ino.bin` nehmen.
 - **Diagnose:** siehe unten
@@ -211,7 +211,7 @@ Technik:
 
 ### Anzeigen
 
-![Die 6 Anzeigen](docs/Anzeigen.png)
+![Die 12 Anzeigen](docs/Anzeigen.png)
 
 Unter **Menü → Anzeige** oder in der Web-Oberfläche (Reiter **Anzeige**) wählst du, wie der Radio-Bildschirm aussieht. Oben steht bei allen Anzeigen eine Statuszeile: Uhrzeit, Wochentag und Datum, „Zz“ bei laufendem Schlaf-Timer, WLAN-Stärke in dBm und als Balken. Vor dem ersten Zeitabgleich steht dort „--:--“. Bei den animierten Anzeigen läuft unten „Sender · Titel“ durch.
 
@@ -219,12 +219,18 @@ Unter **Menü → Anzeige** oder in der Web-Oberfläche (Reiter **Anzeige**) wä
 |---|---|
 | **Klassisch** | Sendername groß, Titel als Lauftext, Senderskala mit Sendernummer |
 | **VU-Meter** | analoges Zeigerinstrument von −30 bis +3 dB, folgt dem echten Pegel der Musik |
-| **Equalizer** | 16 Pegelbalken mit Spitzenwert-Strichen, reagieren auf die Lautstärke der Musik |
+| **Equalizer** | echtes Frequenzspektrum in 16 Bändern (Bass links, Höhen rechts) mit Spitzenwert-Strichen |
 | **Oszilloskop** | die echte Wellenform der Musik, live aus dem Audio-Ausgang. Das Bild steht still, weil es wie bei einem echten Oszilloskop auf den Nulldurchgang triggert. Leise Stellen werden automatisch verstärkt. |
 | **Welle** | drei überlagerte Sinuskurven, Höhe und Tempo folgen dem Pegel der Musik |
 | **Klangfigur** | Wie Eisenstaub oder Sand auf einer schwingenden Platte (Chladni-Figuren): 320 Körnchen werden dort gerüttelt, wo die Platte schwingt, und sammeln sich auf den ruhigen Knotenlinien. Je lauter die Musik, desto stärker springen sie. Bei einem kräftigen Schlag (frühestens nach 5 s, spätestens nach 10 s) wechselt die Schwingungsform, und der Staub wandert zur neuen Figur. |
+| **Magisches Auge** | die leuchtende Abstimmanzeige alter Röhrenradios (EM 84). Der dunkle Schattenfächer schließt sich, je lauter die Musik ist. |
+| **Kassette** | Kassette mit Etikett (Sendername), die Spulen drehen sich, das Band wandert in 10 Minuten von links nach rechts (dann Seite B). Dazu Zählwerk und Pegelstreifen. |
+| **Lautsprecher** | Lautsprecher von vorn. Die Membran pumpt mit dem Pegel, bei Schlägen laufen Schallwellen als Ringe nach außen. |
+| **Sternenflug** | Sterne fliegen aus der Tiefe auf dich zu. Das Tempo folgt dem Pegel, bei Schlägen gibt es einen Warp-Stoß mit Lichtstreifen. |
+| **Wasserfall** | Das Frequenzspektrum läuft von oben (jetzt) nach unten (etwa 3 s alt) durch, Bass links, Höhen rechts. So sieht man Gesang, Bass und Pausen als Spuren. |
+| **Kreis-Spektrum** | 32 Frequenzstrahlen rund um ein Oval, gespiegelt, mit Spitzenpunkten. In der Mitte steht die Uhrzeit. |
 
-Beim Senderwechsel erscheint immer kurz die klassische Ansicht mit der Skala. Die animierten Anzeigen laufen mit etwa 14 Bildern pro Sekunde. Der Pegel wird vor der Lautstärkeregelung gemessen, die Ausschläge sind also bei jeder Lautstärke gleich.
+Beim Senderwechsel erscheint immer kurz die klassische Ansicht mit der Skala. Die animierten Anzeigen laufen mit etwa 14 Bildern pro Sekunde. Der Pegel wird vor der Lautstärkeregelung gemessen, die Ausschläge sind also bei jeder Lautstärke gleich. Das Spektrum (Equalizer, Wasserfall, Kreis-Spektrum) berechnet das Radio selbst mit einer 256-Punkt-FFT. Beim ESP32-S3 läuft sie auf dem Kern der Anzeige, damit der Decoder auf dem anderen Kern nicht gebremst wird.
 
 **Erster Start:** siehe *Einrichtung per Handy*. Ohne Handy drückst du auf dem Hotspot-Bildschirm **OK**. Dann wählst du dein Netz mit den Tasten aus und gibst das Passwort Zeichen für Zeichen ein, mit **OK lang** verbindest du. WLAN-Daten, Sender, Lautstärke und Helligkeit bleiben auch nach dem Ausschalten gespeichert.
 
@@ -352,6 +358,7 @@ Bleibt ein Firmware-Update 30 Sekunden lang ohne neue Daten stehen, startet das 
 | 2.0.4 | ESP32-S3: Arbeitsspeicher der Decoder (AAC, MP3) liegt bevorzugt im schnellen internen RAM statt im Quad-PSRAM (HE-AAC brauchte über 90 % eines Kerns), Empfang lädt beim Spielen höchstens alle 5 bis 10 ms nach (vorher bis zu 30 % CPU). |
 | 2.0.5 | Statuszeile mit Uhrzeit, Datum und WLAN-Stärke in allen Anzeigen, neue Anzeige **Tropfen** (Wassertropfen im Takt, Ringwellen, Schallbögen). Animierte Anzeigen zeigen unten „Sender · Titel“. |
 | 2.0.6 | Anzeige **Klangfigur** ersetzt „Tropfen“ (Staub auf schwingender Platte, Chladni-Figuren). Diagnose: keine falsche Meldung „Decoder zu langsam“ direkt nach dem Senderwechsel mehr, Format und Abtastrate werden laufend aktualisiert. |
+| 2.1.0 | Sechs neue Anzeigen: Magisches Auge, Kassette, Lautsprecher, Sternenflug, Wasserfall, Kreis-Spektrum. Eigene Frequenzanalyse für beide Chips (auch der C3 zeigt jetzt ein echtes Spektrum). Beim S3 rechnet sie auf dem Anzeige-Kern statt im Decoder, damit AAC-Sender mit dem Equalizer nicht mehr knacken. |
 | 1.10.2 | Störgeräusch und Stille beim Senderwechsel behoben (I2S-Kanal wird angehalten statt weiterzulaufen). Absturz beim Start behoben: Zeitserver per IP-Adresse, keine gleichzeitigen DNS-Abfragen mehr. |
 | 1.10.1 | Absturz beim Senderwechsel behoben: Der I2S-Ausgang bleibt jetzt dauerhaft offen, statt bei jedem Wechsel mit 18 KB DMA-Puffer neu angelegt zu werden. Gefunden über den Speicherabzug von 1.9.3. |
 | 1.10.0 | Klangregler Bass/Mitten/Höhen (−10…+10 dB) am Radio (Menü → Klang) und in der Web-Oberfläche, Festkomma-Filter |
