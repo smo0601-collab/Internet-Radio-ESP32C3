@@ -57,6 +57,11 @@ jobs:
           echo "Firmware-Version: $VER"
           echo "ver=$VER" >> "$GITHUB_OUTPUT"
 
+      - name: Prüfen (Web-Oberfläche aktuell, Logik-Tests)
+        run: |
+          python3 tools/build_web.py --check
+          sh tests/run.sh
+
       - uses: arduino/setup-arduino-cli@v2
 
       - name: ESP32-Core und Bibliotheken installieren
@@ -64,7 +69,7 @@ jobs:
           arduino-cli core update-index --additional-urls "$ESP32_INDEX"
           arduino-cli core install "esp32:esp32@${ESP32_CORE}" --additional-urls "$ESP32_INDEX"
           arduino-cli lib update-index
-          arduino-cli lib install "ESP8266Audio" "U8g2"
+          arduino-cli lib install "ESP8266Audio@2.4.3" "U8g2@2.36.19"     # feste Fassungen: gleicher Stand -> gleiche Firmware
           mkdir -p "$HOME/Arduino/libraries"
           git clone -q https://github.com/schreibfaul1/ESP32-audioI2S "$HOME/Arduino/libraries/ESP32-audioI2S"
           git -C "$HOME/Arduino/libraries/ESP32-audioI2S" checkout -q "$AUDIOI2S_COMMIT"
@@ -96,17 +101,55 @@ jobs:
           cp build_s3/RetroRadio.ino.elf        "dist/RetroRadio_${VER}_S3_debug.elf"
           # gepatchte Bibliothek für eigene Builds in der Arduino IDE (GPL-3.0, Original: schreibfaul1)
           L="$HOME/Arduino/libraries/ESP32-audioI2S"
-          printf 'ESP32-audioI2S %s (Commit %s) von https://github.com/schreibfaul1/ESP32-audioI2S\nLizenz: GPL-3.0 (siehe LICENSE).\nFuer RetroRadio geaendert (tools/patch_audioi2s.sh): Opus und Vorbis abgeschaltet (Flash-Platz),\nDecoder-Arbeitsspeicher bevorzugt im internen RAM (schneller als Quad-PSRAM).\n' "4.0.1" "$AUDIOI2S_COMMIT" > "$L/RETRORADIO_AENDERUNG.txt"
+          printf 'ESP32-audioI2S %s (Commit %s) von https://github.com/schreibfaul1/ESP32-audioI2S\nLizenz: GPL-3.0 (siehe LICENSE).\nFuer RetroRadio geaendert (tools/patch_audioi2s.sh): Opus und Vorbis abgeschaltet (Flash-Platz),\nDecoder-Arbeitsspeicher bevorzugt im internen RAM (schneller als Quad-PSRAM), Decoder mit -O2.\n' "4.0.1" "$AUDIOI2S_COMMIT" > "$L/RETRORADIO_AENDERUNG.txt"
           (cd "$HOME/Arduino/libraries" && zip -qr - ESP32-audioI2S -x 'ESP32-audioI2S/.git/*' 'ESP32-audioI2S/examples/*') > "dist/RetroRadio_${VER}_S3_Bibliothek_ESP32-audioI2S.zip"
           cp gehaeuse/RetroRadio_Gehaeuse.3mf dist/
           cp docs/RetroRadio_Anleitung.pdf    dist/
           git archive --format=zip --prefix="RetroRadio_${VER}/" -o "dist/RetroRadio_${VER}_komplett.zip" HEAD
           ls -la dist
 
+      - name: Firmware kontrollieren (Größe, Rückfall bei kaputten Updates)
+        run: |
+          pip install -q pyelftools
+          python3 - <<'PY'
+          import glob, os, sys
+          from elftools.elf.elffile import ELFFile
+          for f in glob.glob('dist/*_update.bin'):
+              n = os.path.getsize(f); print(f, n, 'Bytes')
+              if n > 1960000: sys.exit('zu groß für ein Update über WLAN')
+          for f in glob.glob('dist/*_debug.elf'):
+              t = ELFFile(open(f, 'rb')).get_section_by_name('.symtab')
+              for name in ('verifyRollbackLater', 'esp_ota_mark_app_valid_cancel_rollback'):
+                  y = t.get_symbol_by_name(name)
+                  if not y or (name[0] == 'v' and y[0]['st_info']['bind'] != 'STB_GLOBAL'): sys.exit(f'{f}: {name} fehlt')
+              print(f, 'Rückfall eingebaut')
+          PY
+
       - uses: actions/upload-artifact@v4
         with:
           name: RetroRadio_${{ steps.ver.outputs.ver }}
           path: dist/*
+
+      # Zweig "firmware": nur die aktuellen Update-Dateien und version.json. Von dort holt sie die
+      # Web-Oberfläche des Radios ("Nach Update suchen"); Release-Dateien darf ein Browser nicht direkt laden.
+      - name: Update-Dateien für die Web-Oberfläche bereitstellen
+        if: github.ref == 'refs/heads/main' && inputs.ref == ''
+        env:
+          VER: ${{ steps.ver.outputs.ver }}
+        run: |
+          mkdir fw && cp "dist/RetroRadio_${VER}_update.bin" "dist/RetroRadio_${VER}_S3_update.bin" fw/
+          cd fw
+          INFO=$(head -1 "../releases/${VER}/KURZ.txt" 2>/dev/null || true)
+          jq -n --arg v "$VER" --arg i "$INFO" \
+            --arg a "RetroRadio_${VER}_update.bin"    --argjson as "$(stat -c %s "RetroRadio_${VER}_update.bin")" \
+            --arg b "RetroRadio_${VER}_S3_update.bin" --argjson bs "$(stat -c %s "RetroRadio_${VER}_S3_update.bin")" \
+            '{ver:$v, info:$i, files:{C3:{name:$a,size:$as}, S3:{name:$b,size:$bs}}}' > version.json
+          cat version.json
+          git init -q -b firmware
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A && git commit -q -m "Firmware ${VER}"
+          git push -q -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${GITHUB_REPOSITORY}" firmware
 
       - name: Release anlegen oder aktualisieren
         if: github.ref == 'refs/heads/main'          # Testbauten auf anderen Zweigen: nur Artefakte

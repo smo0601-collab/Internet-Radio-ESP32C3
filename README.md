@@ -2,19 +2,21 @@
 
 ![RetroRadio](docs/Gehaeuse_Front.png)
 
-Ein kleines Internetradio im Stil der 50er-Jahre mit ESP32-C3 SuperMini, 0,96"-OLED mit 4 Tasten, MAX98357A-Verstärker und 3-W-Lautsprecher. Das kompakte Gehäuse (102 × 67 × 44 mm) ist komplett 3D-druckbar. Bedient wird es am Gerät über 4 Tasten oder im Browser.
+Ein kleines Internetradio im Stil der 50er-Jahre mit ESP32-C3 oder ESP32-S3 SuperMini, 0,96"-OLED mit 4 Tasten, MAX98357A-Verstärker und 3-W-Lautsprecher. Das kompakte Gehäuse (102 × 67 × 44 mm) ist komplett 3D-druckbar. Bedient wird es am Gerät über 4 Tasten oder im Browser.
 
-**Version 2.0.0** · [Anleitung als PDF](docs/RetroRadio_Anleitung.pdf) · [Releases](../../releases)
+**Version 3.0.0** · [Anleitung als PDF](docs/RetroRadio_Anleitung.pdf) · [Releases](../../releases)
 
 ## Funktionen
 
-- MP3-Webradio (http-Streams), Senderliste mit bis zu 50 Sendern, Titelanzeige als Lauftext
+- Webradio mit bis zu 50 Sendern und Titelanzeige als Lauftext (C3: MP3 über http, S3 zusätzlich https, AAC, FLAC, Playlisten)
+- **Sendersuche** in der Web-Oberfläche mit Probehören (Verzeichnis radio-browser.info)
+- **Wecker** mit Wochentagen, langsam lauter werdender Musik, Schlummern und Ersatzton, falls der Sender nicht spielt
 - **Großer Stream-Puffer** (bis 64 KB ≈ 4 s): puffert vor dem Start vor und überbrückt WLAN-Aussetzer von mehreren Sekunden
 - Bedienung über die 4 Tasten des Display-Moduls (^ v # \*)
 - **Einrichtung per Handy:** Hotspot „RetroRadio-Setup“ mit Einrichtungsseite, alternativ WLAN-Eingabe per Tasten
-- **12 Anzeigen** für den Radio-Bildschirm: Klassisch, VU-Meter, Equalizer, Oszilloskop, Welle, Klangfigur, Magisches Auge, Kassette, Lautsprecher, Sternenflug, Wasserfall, Kreis-Spektrum. Elf davon bewegen sich mit der Musik. Alle zeigen oben Uhrzeit, Datum und WLAN-Stärke.
+- **12 Anzeigen** für den Radio-Bildschirm: Klassisch, VU-Meter, Equalizer, Oszilloskop, Welle, Klangfigur, Magisches Auge, Kassette, Lautsprecher, Sternenflug, Wasserfall, Kreis-Spektrum. Elf davon bewegen sich mit der Musik. Alle zeigen oben Uhrzeit, Datum und WLAN-Stärke. „Automatisch“ wechselt alle 2 Minuten. Auf Wunsch dunkle Uhr im Standby.
 - **Web-Oberfläche** mit Admin-Passwort: Sender bearbeiten, Lautstärke, Anzeige, An-/Auszeit, Schlaf-Timer, WLAN und Passwort ändern
-- **Updates ohne Kabel:** direkt aus der Arduino IDE über WLAN oder als .bin-Upload in der Web-Oberfläche
+- **Updates ohne Kabel:** per Klick in der Web-Oberfläche, als .bin-Upload oder aus der Arduino IDE. Startet eine neue Firmware nicht richtig, kehrt das Radio zur vorigen zurück.
 - Kompaktes Retro-Gehäuse mit gelochtem Lautsprechergrill, Display-Fenster und **4 losen Tastenkappen**, Halterungen für alle Platinen, ohne Stützen druckbar
 - Steckbar verkabelt mit Dupont-Kabeln, ohne Lötarbeiten an Kabeln
 
@@ -22,7 +24,9 @@ Ein kleines Internetradio im Stil der 50er-Jahre mit ESP32-C3 SuperMini, 0,96"-O
 
 | Ordner | Inhalt |
 |---|---|
-| `RetroRadio/` | Arduino-Sketch: `RetroRadio.ino` und `webui.h` |
+| `RetroRadio/` | Arduino-Sketch: `RetroRadio.ino` und `webui.h` (erzeugt aus `web/`) |
+| `web/` | Quelltext der Web-Oberfläche. Nach Änderungen `python3 tools/build_web.py` ausführen. |
+| `tests/` | Tests für den PC: `run.sh` (Wecker, Zeiten, Senderliste), `web_test.py` (Web-Oberfläche im Browser) |
 | `gehaeuse/` | Druckdateien (`.3mf`, `.stl`) und das parametrische Modell `retroradio_case.py` |
 | `docs/` | Anleitung als PDF, Steckplan, Gehäuse-Ansichten, Screenshots |
 
@@ -37,11 +41,10 @@ Ab Version 2.0 läuft dieselbe Firmware auf beiden SuperMini-Boards. Die Bedienu
 | Verbindung | nur http:// | http:// und **https://** |
 | Playlisten | nein, direkte Stream-URL nötig | **.m3u, .pls und .m3u8 (HLS)** |
 | Stream-Puffer | meist 40 KB (≈ 2,5 s) | ≈ 640 KB im PSRAM (≈ 25 s bei 192 kbit/s) |
-| Equalizer-Anzeige | folgt dem Pegel | **echte 15-Band-Spektralanalyse** |
 | Klangregler | eigene Festkomma-Filter | Filter der Bibliothek |
 | Dateien im Release | `RetroRadio_<Version>_update.bin` … | `RetroRadio_<Version>_S3_update.bin` … |
 
-Die S3-Firmware ist knapp 1,9 MB groß. Damit sie bei 4 MB Flash zweimal in den Speicher passt (nötig für Updates über WLAN), sind in der Bibliothek die selten genutzten Decoder **Opus und Vorbis abgeschaltet** (`tools/patch_audioi2s.sh`). Dasselbe Skript legt den Arbeitsspeicher der Decoder bevorzugt ins interne RAM, weil das Quad-PSRAM des SuperMini für HE-AAC zu langsam ist. Dabei bleiben immer mindestens 80 KB für WLAN und TLS frei.
+Die S3-Firmware ist knapp 1,9 MB groß. Damit sie bei 4 MB Flash zweimal in den Speicher passt (nötig für Updates über WLAN), sind in der Bibliothek die selten genutzten Decoder **Opus und Vorbis abgeschaltet** (`tools/patch_audioi2s.sh`). Dasselbe Skript legt den Arbeitsspeicher der Decoder bevorzugt ins interne RAM, weil das Quad-PSRAM des SuperMini für HE-AAC zu langsam ist. Dabei bleiben immer mindestens 80 KB für WLAN und TLS frei. AAC- und MP3-Decoder werden außerdem auf Tempo statt auf Größe übersetzt (`-O2`).
 
 ## Stückliste
 
@@ -122,7 +125,7 @@ Jede Version wird auf GitHub automatisch kompiliert und unter [Releases](../../r
 | `RetroRadio_<Version>_S3_update.bin`, `…_S3_erstinstallation.bin` | dasselbe für den **ESP32-S3**. Die Dateien sind nicht austauschbar, das Radio lehnt eine Datei für den falschen Chip ab. |
 | `RetroRadio_<Version>_erstinstallation.bin` | **Neues Radio:** komplettes Image per USB-Kabel an Adresse `0x0` schreiben, z. B. im Browser mit dem [ESP Web-Flasher](https://espressif.github.io/esptool-js/) (Chrome oder Edge): *Connect* → Datei wählen, Adresse `0x0` → *Program*. |
 
-Gebaut wird mit ESP32-Core 3.3.12 und den aktuellen Bibliotheken ESP8266Audio und U8g2 (`.github/workflows/firmware.yml`). Den Text des Releases liefert `releases/<Version>/LIESMICH.md`. Für eine neue Version reicht es, `FW_VERSION` im Sketch zu erhöhen und zu pushen.
+Gebaut wird mit ESP32-Core 3.3.12 sowie ESP8266Audio 2.4.3, U8g2 2.36.19 und ESP32-audioI2S 4.0.1 (`.github/workflows/firmware.yml`). Den Text des Releases liefert `releases/<Version>/LIESMICH.md`. Für eine neue Version reicht es, `FW_VERSION` im Sketch zu erhöhen und zu pushen. Der Bau legt die Update-Dateien zusätzlich im Zweig `firmware` ab, von dort holt sie die Web-Oberfläche.
 
 ## Firmware aufspielen (Arduino IDE)
 
@@ -150,7 +153,7 @@ Größe und Füllstand stehen unter **Menü → Info** („Puf 64K 80%“) und i
 
 ### Eigene Sender
 
-Sender bearbeitest du bequem in der Web-Oberfläche (siehe unten). Die Liste im Sketch (`DEFAULT_STATIONS`) wird nur beim allerersten Start verwendet. Es funktionieren nur **MP3-Streams über `http://`** (128 kbit/s empfohlen). HTTPS- und AAC-Streams spielen nicht. Passende URLs findest du z. B. auf radio-browser.info (Filter: Codec MP3).
+Sender bearbeitest du bequem in der Web-Oberfläche (siehe unten). Die Liste im Sketch (`DEFAULT_STATIONS`) wird nur beim allerersten Start verwendet. Auf dem **C3** funktionieren nur MP3-Streams über `http://` (128 kbit/s empfohlen), auf dem **S3** auch https, AAC und Playlisten. Am einfachsten geht es über **Liste → Sender suchen**: Dort erscheinen nur Sender, die dein Radio abspielen kann.
 
 ## Einrichtung per Handy (nach dem Flashen)
 
@@ -173,10 +176,11 @@ Hast du das WLAN per Tasten eingerichtet, erzeugt das Radio ein zufälliges Pass
 
 Oben stehen immer Senderanzeige, Start/Stopp und Lautstärke, darunter folgen Reiter:
 - **Sender:** Senderliste zum Antippen, WLAN-Signal und Puffer
+- **Liste → Sender suchen:** Namen eingeben, mit ▶ am Radio probehören, mit **+ Liste** speichern. Die Suche läuft über deinen Browser im freien Verzeichnis radio-browser.info.
 - **Liste:** Senderliste bearbeiten (hinzufügen, umbenennen, sortieren, löschen). Maximal 50 Sender, sie werden im Flash gespeichert. Darunter kannst du die Liste **exportieren** (.m3u, .txt, .json), etwa als Sicherung oder zum Übertragen auf ein zweites Radio, und **importieren**. Erkannt werden die eigene .txt (Name, Tab, URL), M3U/M3U8, PLS, CSV (Name;URL), JSON (auch Exporte von radio-browser.info) und Listen mit nur URLs. Du kannst die Liste ersetzen oder anhängen. Der Import landet zuerst im Editor, erst **Speichern** überträgt ihn ins Radio. Beim C3 werden https-Sender beim Import übersprungen.
 - **Anzeige:** Auswahl der 12 Anzeigen für den Radio-Bildschirm
-- **Zeiten:** **An- und Auszeit**, Schlaf-Timer, Standby. Zur Auszeit schaltet das Radio täglich entweder nur das Display ab oder geht ganz in Standby, zur Anzeit wieder an. Die Uhrzeit holt es sich per NTP aus dem Internet (Sommer-/Winterzeit automatisch). Bei abgeschaltetem Display schaltet ein Tastendruck es für 30 s ein.
-- **System:** Firmware-Update, WLAN ändern, Admin-Passwort ändern, Neustart. Für das Update die Datei `RetroRadio_<Version>_update.bin` aus den [Releases](../../releases) hochladen. Selbst kompiliert: in der Arduino-IDE *Sketch → Kompilierte Binärdatei exportieren* und die `RetroRadio.ino.bin` nehmen.
+- **Zeiten:** **Wecker** (siehe unten), **An- und Auszeit**, Schlaf-Timer, Standby. Zur Auszeit schaltet das Radio täglich entweder nur das Display ab oder geht ganz in Standby, zur Anzeit wieder an. Die Uhrzeit holt es sich per NTP aus dem Internet (Sommer-/Winterzeit automatisch). Bei abgeschaltetem Display schaltet ein Tastendruck es für 30 s ein.
+- **System:** Firmware-Update, Sicherung, WLAN ändern, Admin-Passwort ändern, Neustart. **Nach Update suchen** fragt GitHub nach einer neuen Version, **Jetzt installieren** überträgt sie. Beides macht dein Browser, das Radio selbst nimmt keinen Kontakt auf. **Sicherung** speichert alle Einstellungen, Wecker und Sender in einer Datei (ohne Passwörter) und spielt sie wieder ein, auch auf einem zweiten Radio. Für ein Update von Hand die Datei `RetroRadio_<Version>_update.bin` aus den [Releases](../../releases) hochladen. Selbst kompiliert: in der Arduino-IDE *Sketch → Kompilierte Binärdatei exportieren* und die `RetroRadio.ino.bin` nehmen.
 - **Diagnose:** siehe unten
 
 > **Sicherheit:** Die Web-Oberfläche nutzt einfaches HTTP mit Passwort-Login. Sie ist für das Heimnetz gedacht, gib sie nicht per Portfreigabe ins Internet frei. Der Einrichtungs-Hotspot hat kein Passwort, ist aber nur während der Einrichtung aktiv.
@@ -195,7 +199,33 @@ Die Tasten am Modul sind von oben nach unten mit **^ v # \*** bedruckt. Im Radio
 
 Halte ^ oder v gedrückt, um schnell durchzublättern. Im Standby weckt jede Taste das Radio wieder auf.
 
-**Menü:** Senderliste · WLAN per Handy · WLAN per Tasten · Anzeige · Klang · Helligkeit · Schlaf-Timer (15/30/60/90 min) · Info (Web-Adresse, Login, Signal) · Standby
+**Menü:** Senderliste · WLAN per Handy · WLAN per Tasten · Anzeige · Klang · Wecker · Helligkeit · Schlaf-Timer (15/30/60/90 min) · Info (Web-Adresse, Login, Signal) · Standby
+
+### Wecker
+
+Einstellen am Radio unter **Menü → Wecker** (OK springt weiter, ▲/▼ ändern, ≡ speichert) oder in der Web-Oberfläche unter **Zeiten**. Einzelne Wochentage, Sender und Lautstärke gibt es nur in der Web-Oberfläche. Ist kein Tag gewählt, klingelt er einmal. Ein gestellter Wecker zeigt eine kleine Glocke in der Statuszeile.
+- **Es klingelt:** Der Sender startet leise und erreicht nach 45 s die eingestellte Lautstärke.
+- **OK** = 9 Minuten schlummern, **≡** = aus. ▲/▼ stellen die Lautstärke.
+- **Ersatzton:** Spielt der Sender 25 s lang nicht, piept das Radio.
+- **Nach 60 Minuten** ohne Tastendruck geht das Radio wieder in Standby.
+- **Grenze:** Die Uhr läuft nur mit Strom und stellt sich über das Internet. War nachts der Strom weg und das Internet ist noch nicht zurück, kennt das Radio die Zeit nicht und kann nicht wecken.
+
+Der **Schlaf-Timer** blendet die Musik in den letzten 30 Sekunden aus.
+
+### Steuern aus anderen Programmen (z. B. Home Assistant)
+
+Alle Funktionen gibt es auch als einfache HTTP-Aufrufe mit Benutzer `admin` und deinem Passwort (Basic Auth):
+
+| Aufruf | Wirkung |
+|---|---|
+| `GET /api/status` | Zustand als JSON (Sender, Titel, Lautstärke, Standby, Wecker …) |
+| `POST /api/cmd?c=play&i=0` | Sender Nr. 1 spielen (`i` zählt ab 0), ohne `i` weiterspielen |
+| `POST /api/cmd?c=stop`, `next`, `prev` | Stopp, nächster, vorheriger Sender |
+| `POST /api/cmd?c=vol&v=8` | Lautstärke 0–20 |
+| `POST /api/cmd?c=standby&on=1` | Standby, `on=0` schaltet ein |
+| `POST /api/cmd?c=url&u=<URL>&n=<Name>` | beliebigen Stream spielen |
+
+Beispiel: `curl -u admin:PASSWORT -X POST "http://retroradio.local/api/cmd?c=vol&v=8"`
 
 ### Klang (Bass · Mitten · Höhen)
 
@@ -359,6 +389,7 @@ Bleibt ein Firmware-Update 30 Sekunden lang ohne neue Daten stehen, startet das 
 | 2.0.5 | Statuszeile mit Uhrzeit, Datum und WLAN-Stärke in allen Anzeigen, neue Anzeige **Tropfen** (Wassertropfen im Takt, Ringwellen, Schallbögen). Animierte Anzeigen zeigen unten „Sender · Titel“. |
 | 2.0.6 | Anzeige **Klangfigur** ersetzt „Tropfen“ (Staub auf schwingender Platte, Chladni-Figuren). Diagnose: keine falsche Meldung „Decoder zu langsam“ direkt nach dem Senderwechsel mehr, Format und Abtastrate werden laufend aktualisiert. |
 | 2.1.0 | Sechs neue Anzeigen: Magisches Auge, Kassette, Lautsprecher, Sternenflug, Wasserfall, Kreis-Spektrum. Eigene Frequenzanalyse für beide Chips (auch der C3 zeigt jetzt ein echtes Spektrum). Beim S3 rechnet sie auf dem Anzeige-Kern statt im Decoder, damit AAC-Sender mit dem Equalizer nicht mehr knacken. |
+| 3.0.0 | **Wecker**, **Sendersuche** mit Probehören, **Update per Klick** mit Rückfall auf die vorige Firmware, **Sicherung**, Uhr im Standby, automatischer Anzeigenwechsel, Schlaf-Timer blendet aus. Schnellerer AAC-/MP3-Decoder (S3). Viele Verbesserungen bei Zuverlässigkeit und Sicherheit, siehe [Versionshinweise](releases/3.0.0/LIESMICH.md). |
 | 1.10.2 | Störgeräusch und Stille beim Senderwechsel behoben (I2S-Kanal wird angehalten statt weiterzulaufen). Absturz beim Start behoben: Zeitserver per IP-Adresse, keine gleichzeitigen DNS-Abfragen mehr. |
 | 1.10.1 | Absturz beim Senderwechsel behoben: Der I2S-Ausgang bleibt jetzt dauerhaft offen, statt bei jedem Wechsel mit 18 KB DMA-Puffer neu angelegt zu werden. Gefunden über den Speicherabzug von 1.9.3. |
 | 1.10.0 | Klangregler Bass/Mitten/Höhen (−10…+10 dB) am Radio (Menü → Klang) und in der Web-Oberfläche, Festkomma-Filter |
@@ -388,3 +419,7 @@ Bleibt ein Firmware-Update 30 Sekunden lang ohne neue Daten stehen, startet das 
 | 1.2 | Tastenbelegung passend zum Modul (^ lauter, v leiser, # OK, \* Menü) |
 | 1.1 | Einrichtung per Handy-Hotspot, Web-Oberfläche mit Admin-Passwort, Senderliste im Flash, Firmware-Upload per Web |
 | 1.0 | Erste Version: Webradio, 4-Tasten-Bedienung, WLAN-Eingabe per Tasten |
+
+## Lizenz
+
+Der eigene Code dieses Projekts steht unter der MIT-Lizenz (`LICENSE`). Die verwendeten Audio-Bibliotheken ESP8266Audio und ESP32-audioI2S stehen unter der GPL-3.0. Für die fertig gebauten Firmware-Dateien, die sie enthalten, gelten deshalb die Bedingungen der GPL-3.0.

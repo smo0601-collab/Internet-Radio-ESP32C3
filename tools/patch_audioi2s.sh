@@ -5,6 +5,7 @@
 #  2. Arbeitsspeicher der Decoder bevorzugt im internen RAM statt im PSRAM. Das Quad-PSRAM ist für
 #     die ständigen Zugriffe der Decoder zu langsam (HE-AAC brauchte über 90 % eines Kerns).
 #     Es bleiben immer mindestens 80 KB internes RAM frei (WLAN, TLS), sonst wie bisher PSRAM.
+#  3. AAC- und MP3-Decoder mit -O2 statt -Os übersetzen (Arduino optimiert sonst auf Größe).
 # Aufruf: tools/patch_audioi2s.sh <Pfad zur Bibliothek ESP32-audioI2S>
 set -e
 L="$1/src"
@@ -57,6 +58,14 @@ def f_psptr(s):
     s = s.replace('#include "esp_heap_caps.h"\n', '#include "esp_heap_caps.h"\n' + HELPER, 1)
     return s
 patch(os.path.join(L, 'psram_unique_ptr.hpp'), f_psptr)
+
+# 3. Decoder auf Tempo übersetzen
+for rel in ('aac_decoder/libfaad/neaacdec.cpp', 'mp3_decoder/mp3_decoder.cpp'):
+    p = os.path.join(L, rel)
+    s = open(p).read()
+    if 'RetroRadio: -O2' not in s:
+        open(p, 'w').write('#pragma GCC optimize("O2") // RetroRadio: -O2\n' + s)
+        print('-O2:', p)
 PY
 grep -n 'RetroRadio:' "$F" | head
 grep -c 'rr_fast_alloc' "$L/aac_decoder/libfaad/neaacdec.cpp" "$L/psram_unique_ptr.hpp"

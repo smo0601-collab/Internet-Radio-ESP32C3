@@ -1,0 +1,25 @@
+<!DOCTYPE html><html lang="de"><head><meta charset="utf-8"><title>RetroRadio einrichten</title><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/s.css">
+</head><body><div class="wrap"><h1>RETRO&middot;RADIO</h1>
+<div class="card"><h2>WLAN einrichten</h2>
+<form method="post" action="/save" onsubmit="return chk()">
+<label>Netzwerk</label>
+<div class="row"><select id="sel" onchange="ssid.value=this.value"><option value="">Suche ...</option></select>
+<button type="button" class="alt" style="flex:0" onclick="scan(1)">&#8635;</button></div>
+<label>oder Name (SSID) eingeben</label><input id="ssid" name="ssid" required maxlength="32">
+<label>WLAN-Passwort</label><input name="pass" type="password" maxlength="63">
+<h2 style="margin-top:18px">Admin-Passwort f&uuml;r die Web-Oberfl&auml;che</h2>
+<label>Passwort (mind. 6 Zeichen, Benutzer ist &bdquo;admin&ldquo;)</label><input id="a1" name="admin" type="password" maxlength="32">
+<label>wiederholen</label><input id="a2" type="password" maxlength="32">
+<p class="small" id="ah"></p>
+<button style="width:100%;margin-top:10px">Speichern &amp; verbinden</button>
+</form><div class="msg" id="m"></div></div></div>
+<script>
+let need=true;
+fetch('/need').then(r=>r.text()).then(t=>{need=t=='1';ah.textContent=need?'Bitte jetzt ein Admin-Passwort festlegen.':'Leer lassen, um das bisherige Passwort zu behalten.'});
+function chk(){let a=a1.value,b=a2.value;if(need&&a.length<6){m.textContent='Admin-Passwort: mindestens 6 Zeichen.';return false}
+if(a&&a.length<6){m.textContent='Admin-Passwort: mindestens 6 Zeichen.';return false}
+if(a!==b){m.textContent='Die Admin-Passwörter stimmen nicht überein.';return false}return true}
+function scan(r){fetch('/scan'+(r?'?refresh=1':'')).then(r=>r.json()).then(l=>{sel.innerHTML='<option value="">-- bitte wählen --</option>';
+l.forEach(n=>{let o=document.createElement('option');o.value=n.s;o.textContent=n.s+'  ('+n.r+' dBm'+(n.e?', 🔒':'')+')';sel.appendChild(o)})})}
+scan(0);
+</script></body></html>
