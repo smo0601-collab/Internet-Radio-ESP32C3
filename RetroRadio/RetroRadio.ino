@@ -542,7 +542,7 @@ static void addLine(String &t, const char *fmt, ...) {
 #warning "RetroRadio: keine FreeRTOS-Laufzeitstatistik - CPU-Zeile in der Diagnose bleibt leer"
 #endif
 // fester Puffer statt String: der Audio-Task liest ihn, während die Hauptschleife ihn neu schreibt
-char cpuLine[140] = RR_CPUSTATS ? "noch keine Messung" : "nicht verfuegbar (FreeRTOS-Statistik fehlt)";
+char cpuLine[140] = "noch keine Messung";
 static void cpuStatsUpdate() {
 #if RR_CPUSTATS
   const int MAXT = 40;
