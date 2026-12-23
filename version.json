@@ -1,0 +1,14 @@
+{
+  "ver": "3.0.0",
+  "info": "Wecker, Sendersuche, Update per Klick, Sicherung und schnellerer Decoder.",
+  "files": {
+    "C3": {
+      "name": "RetroRadio_3.0.0_update.bin",
+      "size": 1418752
+    },
+    "S3": {
+      "name": "RetroRadio_3.0.0_S3_update.bin",
+      "size": 1943808
+    }
+  }
+}
