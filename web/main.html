@@ -1,0 +1,209 @@
+<!DOCTYPE html><html lang="de"><head><meta charset="utf-8"><title>RetroRadio</title><meta name="viewport" content="width=device-width,initial-scale=1"><style>/*CSS*/</style>
+</head><body><div class="wrap"><h1>RETRO&middot;RADIO</h1>
+
+<div class="card"><div class="dial"><div class="st" id="st">&hellip;</div><div class="ti" id="ti"></div></div>
+<div class="row" style="margin-top:10px">
+<button onclick="cmd('prev')">&#9664;&#9664;</button><button id="pp" onclick="cmd(S.play?'stop':'play')">&#9654;</button>
+<button onclick="cmd('next')">&#9654;&#9654;</button></div>
+<label>Lautst&auml;rke <span id="vv"></span></label>
+<input type="range" id="vol" min="0" max="20" oninput="vv.textContent=this.value" onchange="cmd('vol','&v='+this.value)">
+<details class="kl" id="kl"><summary>Klang: Bass &middot; Mitten &middot; H&ouml;hen</summary>
+<div class="eqr"><span>Bass</span><input type="range" id="eq0" min="-10" max="10" oninput="eqv(0)" onchange="eqs()"><b id="ev0"></b></div>
+<div class="eqr"><span>Mitten</span><input type="range" id="eq1" min="-10" max="10" oninput="eqv(1)" onchange="eqs()"><b id="ev1"></b></div>
+<div class="eqr"><span>H&ouml;hen</span><input type="range" id="eq2" min="-10" max="10" oninput="eqv(2)" onchange="eqs()"><b id="ev2"></b></div>
+<button class="alt" style="margin-top:8px" onclick="for(let i=0;i<3;i++){$('eq'+i).value=0;eqv(i)}eqs()">Klang zur&uuml;cksetzen</button>
+</details></div>
+
+<div class="tabs" id="tabs"><button data-t="radio">Sender</button><button data-t="edit">Liste</button><button data-t="disp">Anzeige</button><button data-t="set">Zeiten</button><button data-t="sys">System</button><button data-t="diag">Diagnose</button></div>
+
+<div class="tab" id="t-radio"><div class="card"><h2>Sender</h2><ul id="list"></ul><p class="small" id="info" style="margin-top:8px"></p></div></div>
+
+<div class="tab" id="t-edit"><div class="card"><h2>Senderliste bearbeiten</h2>
+<p class="small"><span id="fmt">&hellip;</span>.</p>
+<ul class="ed" id="ed"></ul>
+<div class="row" style="margin-top:8px"><button class="alt" onclick="add()">+ Sender</button><button onclick="saveSt()">Speichern</button></div>
+<div class="msg" id="sm"></div></div>
+<div class="card"><h2>Sender suchen</h2>
+<p class="small">Sucht im freien Verzeichnis radio-browser.info. Die Anfrage stellt dein Browser, nicht das Radio.</p>
+<form class="row" onsubmit="find();return false"><input id="q" placeholder="Name, z. B. Jazz oder WDR" aria-label="Sendername"><select id="qc" style="flex:0 0 34%" aria-label="Land"><option value="DE">Deutschland</option><option value="AT">&Ouml;sterreich</option><option value="CH">Schweiz</option><option value="">weltweit</option></select><button style="flex:0">Suchen</button></form>
+<ul class="res" id="res" style="margin-top:8px"></ul><div class="msg" id="qm"></div></div>
+<div class="card"><h2>Exportieren / Importieren</h2>
+<p class="small">Exportiert wird die Liste, wie sie gerade oben steht. Beim Import werden Textlisten (Name, Tab, URL), M3U/M3U8, PLS, CSV, JSON und reine URL-Listen erkannt. Danach erscheint die Liste oben. Erst mit <b>Speichern</b> landet sie im Radio.</p>
+<div class="row"><button class="alt" onclick="expSt('m3u')">Export .m3u</button><button class="alt" onclick="expSt('txt')">Export .txt</button><button class="alt" onclick="expSt('json')">Export .json</button></div>
+<div class="row" style="margin-top:8px"><input type="file" id="imf" accept=".m3u,.m3u8,.pls,.txt,.csv,.json,text/*,application/json"></div>
+<div class="row" style="margin-top:8px"><button onclick="impSt(0)">Importieren: Liste ersetzen</button><button class="alt" onclick="impSt(1)">Importieren: anhängen</button></div>
+<div class="msg" id="im"></div></div></div>
+
+<div class="tab" id="t-disp"><div class="card"><h2>Anzeige am Radio</h2>
+<div class="dsp" id="dsp"></div>
+<p class="small" style="margin-top:8px">Auch am Radio w&auml;hlbar: Men&uuml; &rarr; Anzeige. Beim Senderwechsel erscheint kurz die Senderskala.</p></div></div>
+
+<div class="tab" id="t-set"><div class="card"><h2>Wecker</h2>
+<label class="chk"><input type="checkbox" id="aon"> Wecker eingeschaltet</label>
+<div class="times"><div><label for="at">Uhrzeit</label><input type="time" id="at"></div><div><label for="av">Lautst&auml;rke (1&ndash;20)</label><input type="number" id="av" min="1" max="20"></div></div>
+<label>Tage (keiner = einmalig)</label><div class="days" id="ad"></div>
+<label for="as">Sender</label><select id="as"></select>
+<button style="margin-top:10px" onclick="saveAl()">Speichern</button> <button class="alt" onclick="cmd('altest')">Jetzt testen</button>
+<div class="msg" id="alm"></div>
+<p class="small" style="margin-top:8px">Die Musik wird in 45 s lauter. Am Radio: OK = 9 min schlummern, &#9776; = aus. Spielt der Sender nach 25 s nicht, piept das Radio. Nach 60 min ohne Tastendruck geht es wieder in Standby.</p></div>
+<div class="card"><h2>An- und Auszeit</h2>
+<p class="small">Jeden Tag zur Auszeit aus, zur Anzeit wieder an. Die Uhrzeit holt sich das Radio aus dem Internet. <span id="clk"></span></p>
+<label>Was soll passieren?</label><select id="sm0"><option value="0">nichts (Zeitplan aus)</option><option value="1">nur das Display ausschalten</option><option value="2">Radio in Standby (Musik aus, Display aus)</option></select>
+<div class="times"><div><label>Aus um</label><input type="time" id="soff"></div><div><label>An um</label><input type="time" id="son"></div></div>
+<button style="margin-top:10px" onclick="post('/api/cmd?c=sched','m='+sm0.value+'&on='+son.value+'&off='+soff.value,'sm1')">Speichern</button>
+<div class="msg" id="sm1"></div>
+<p class="small" style="margin-top:8px">Bei &bdquo;nur Display&ldquo; schaltet ein Tastendruck das Display f&uuml;r 30 s ein. Bei &bdquo;Standby&ldquo; weckt jede Taste das Radio.</p></div>
+<div class="card"><h2>Schlaf-Timer</h2>
+<select id="sl" onchange="cmd('sleep','&m='+this.value)"><option value="0">aus</option><option value="15">15 min</option><option value="30">30 min</option><option value="60">60 min</option><option value="90">90 min</option></select>
+<div class="row" style="margin-top:12px"><button class="alt" onclick="cmd('standby','&on=1')">Standby</button>
+<button class="alt" onclick="cmd('standby','&on=0')">Einschalten</button></div>
+<label class="chk" style="margin-top:12px"><input type="checkbox" id="sc" onchange="cmd('sbclock','&on='+(this.checked?1:0))"> Uhr im Standby anzeigen (dunkel)</label>
+<p class="small">Der Schlaf-Timer blendet die Musik in den letzten 30 s aus.</p></div></div>
+
+<div class="tab" id="t-sys"><div class="card"><h2>Firmware-Update</h2>
+<p>Installiert: <b id="fv"></b></p>
+<div class="row"><button onclick="chkUp()">Nach Update suchen</button><button id="ub" style="display:none" onclick="onlUp()">Jetzt installieren</button></div>
+<progress id="up" max="100" value="0" style="display:none"></progress><div class="msg" id="um"></div>
+<details style="margin-top:10px"><summary class="small">Datei von Hand hochladen</summary><p class="small">Alle Versionen gibt es auf GitHub unter <a href="https://github.com/smo0601-collab/Internet-Radio-ESP32C3/releases" target="_blank">Releases</a>. Dort die Datei <b>RetroRadio_&hellip;_update.bin</b> herunterladen und hier hochladen (nicht die &hellip;_erstinstallation.bin). WLAN, Passwort und Senderliste bleiben erhalten. Selbst kompiliert: in der Arduino IDE <i>Sketch &rarr; Kompilierte Bin&auml;rdatei exportieren</i> und die <b>RetroRadio.ino.bin</b> nehmen.</p>
+<input type="file" id="fw" accept=".bin"><button style="margin-top:8px" onclick="upd()">Hochladen</button></details></div>
+<div class="card"><h2>Sicherung</h2><p class="small">Alle Einstellungen, Wecker und Sender in einer Datei. WLAN- und Admin-Passwort sind nicht enthalten.</p>
+<div class="row"><button class="alt" onclick="location.href='/api/backup'">Sichern</button><button class="alt" onclick="$('bf').click()">Wiederherstellen &hellip;</button></div><input type="file" id="bf" accept=".txt" style="display:none" onchange="restore(this)"><div class="msg" id="bm"></div></div>
+<div class="card"><h2>WLAN &auml;ndern</h2>
+<label>SSID</label><input id="ws" maxlength="32"><label>Passwort</label><input id="wp" type="password" maxlength="63">
+<button style="margin-top:10px" onclick="post('/api/wifi','ssid='+enc(ws.value)+'&pass='+enc(wp.value),'wm')">Speichern &amp; neu starten</button>
+<div class="msg" id="wm"></div></div>
+<div class="card"><h2>Admin-Passwort &auml;ndern</h2>
+<label>Neues Passwort (mind. 6 Zeichen)</label><input id="ap1" type="password" maxlength="32">
+<label>wiederholen</label><input id="ap2" type="password" maxlength="32">
+<button style="margin-top:10px" onclick="if(ap1.value!==ap2.value){am.textContent='Stimmen nicht überein';return}post('/api/admin','pass='+enc(ap1.value),'am')">&Auml;ndern</button>
+<div class="msg" id="am"></div></div>
+<div class="card"><h2>Neustart</h2><button class="bad" onclick="if(confirm('Neu starten?'))post('/api/restart','','rm')">Radio neu starten</button><div class="msg" id="rm"></div></div></div>
+
+<div class="tab" id="t-diag"><div class="card"><h2>Diagnose</h2>
+<p class="small">&bdquo;Puffer leer&ldquo; = Netz/Funk zu langsam, &bdquo;Ausgabe blockiert&ldquo; = Prozessor &uuml;berlastet. Das Protokoll &uuml;bersteht Abst&uuml;rze und Neustarts.</p>
+<pre class="diag" id="dg">&hellip;</pre>
+<div class="row" style="margin-top:8px"><button class="alt" onclick="showLog()">Protokoll anzeigen</button>
+<button class="alt" onclick="location.href='/api/log?dl=1'">Herunterladen</button></div>
+<div class="row" style="margin-top:8px"><button class="alt" onclick="showLog(1)">Absturz-Protokoll</button>
+<button class="bad" onclick="if(confirm('Protokoll und Zähler löschen?'))post('/api/diag/reset','','dm')">L&ouml;schen</button></div>
+<div class="msg" id="dm"></div>
+<pre class="diag" id="lg" style="display:none"></pre></div></div>
+
+<p class="small" style="color:var(--cream);text-align:center" id="ver"></p>
+</div>
+<script>
+let S={},ST=[],T='radio',schedInit=0,dspS=-1,NEW=null,RES=[];const $=id=>document.getElementById(id),enc=encodeURIComponent;
+function esc(s){return s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
+function tab(t){if(!$('t-'+t))t='radio';T=t;document.querySelectorAll('.tab').forEach(e=>e.classList.toggle('on',e.id=='t-'+t));
+ document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b.dataset.t==t));history.replaceState(null,'','#'+t);if(t=='diag')diag();if(t=='disp'&&S.ver)drawDsp()}
+document.querySelectorAll('#tabs button').forEach(b=>b.onclick=()=>tab(b.dataset.t));
+function cmd(c,x){return fetch('/api/cmd?c='+c+(x||''),{method:'POST'}).then(poll)}
+function post(u,b,m){fetch(u,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:b})
+ .then(r=>r.text()).then(t=>$(m).textContent=t).catch(()=>$(m).textContent='Fehler')}
+function poll(){return fetch('/api/status').then(r=>r.json()).then(s=>{S=s;
+ $('st').textContent=s.ring?'⏰ Wecker: '+s.name:s.standby?'Standby':(s.idx<0?'♫':s.idx+1)+'  '+s.name;
+ $('ti').textContent=s.standby?'':({0:'Gestoppt',1:'Verbinde ...',2:s.title||'♪',3:'Sender nicht erreichbar',4:'Puffere '+s.buf+' %'}[s.state]);
+ $('pp').innerHTML=s.play?'&#9632;':'&#9654;';
+ if(document.activeElement!==$('vol')){$('vol').value=s.vol;$('vv').textContent=s.vol}
+ if(document.activeElement!==$('sl'))$('sl').value=s.sleep;$('sc').checked=!!s.sbc;if(T=='disp'&&s.disp!=dspS)drawDsp();
+ if(s.eq)for(let i=0;i<3;i++)if(document.activeElement!==$('eq'+i)){$('eq'+i).value=s.eq[i];eqv(i)}
+ if(!schedInit){schedInit=1;drawDsp();drawAl();$('sm0').value=s.sch;$('son').value=s.son;$('soff').value=s.soff}
+ $('clk').textContent=s.time?'Jetzt: '+s.time+' Uhr.':'Uhrzeit noch nicht verfügbar.';
+ $('info').textContent='WLAN '+s.ssid+' · '+s.rssi+' dBm · '+s.ip+' · Puffer '+s.bufkb+' KB ('+s.buf+' %)';
+ $('fv').textContent='v'+s.ver+(s.chip?' ('+s.chip+')':'');if(s.fmt)$('fmt').innerHTML=s.fmt;
+ $('ver').textContent='RetroRadio v'+s.ver+' · freier Speicher '+Math.round(s.heap/1024)+' KB';
+ document.querySelectorAll('#list li').forEach((li,i)=>li.className=i==s.idx?'on':'')})}
+function loadSt(){fetch('/api/stations').then(r=>r.text()).then(t=>{ST=t.split('\n').filter(l=>l.includes('\t')).map(l=>l.split('\t'));
+ $('list').innerHTML=ST.map((s,i)=>'<li><span class="n" onclick="cmd(\'play\',\'&i='+i+'\')">'+(i+1)+'. '+esc(s[0])+'</span></li>').join('');drawEd();if(schedInit)drawAl();poll()})}
+function drawEd(){$('ed').innerHTML=ST.map((s,i)=>'<li><div style="flex:1"><input value="'+esc(s[0])+'" oninput="ST['+i+'][0]=this.value" placeholder="Name">'+
+ '<input value="'+esc(s[1])+'" oninput="ST['+i+'][1]=this.value" placeholder="http://..." style="margin-top:3px"></div>'+
+ '<button class="alt" onclick="mv('+i+',-1)">&#9650;</button><button class="alt" onclick="mv('+i+',1)">&#9660;</button>'+
+ '<button class="bad" onclick="ST.splice('+i+',1);drawEd()">&#10005;</button></li>').join('')}
+function mv(i,d){let j=i+d;if(j<0||j>=ST.length)return;[ST[i],ST[j]]=[ST[j],ST[i]];drawEd()}
+function add(){ST.push(['Neuer Sender','http://']);drawEd()}
+function dl(name,type,txt){let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([txt],{type:type}));a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},500)}
+function expSt(f){let L=ST.map(s=>[s[0].replace(/[\t\r\n]/g,' ').trim(),s[1].trim()]).filter(s=>s[1]),d=new Date(),n='RetroRadio_Sender_'+d.toISOString().slice(0,10);
+ if(f=='m3u')dl(n+'.m3u','audio/x-mpegurl','#EXTM3U\n'+L.map(s=>'#EXTINF:-1,'+s[0]+'\n'+s[1]).join('\n')+'\n');
+ else if(f=='json')dl(n+'.json','application/json',JSON.stringify(L.map(s=>({name:s[0],url:s[1]})),null,1));
+ else dl(n+'.txt','text/plain',L.map(s=>s[0]+'\t'+s[1]).join('\n')+'\n');
+ $('im').textContent=L.length+' Sender exportiert.'}
+function parseList(t){t=t.replace(/^﻿/,'').replace(/\r/g,'');let R=[],u=/^https?:\/\/\S+$/i,nm=x=>(x||'').replace(/[\t\n]/g,' ').trim();
+ let tt=t.trim();
+ if(tt[0]=='['||tt[0]=='{'){try{let j=JSON.parse(tt);if(!Array.isArray(j))j=j.stations||j.sender||Object.values(j).find(Array.isArray)||[];
+  j.forEach(e=>{if(typeof e=='string'){if(u.test(e.trim()))R.push(['',e.trim()]);return}
+   let url=e.url_resolved||e.url||e.stream||e.link||'';if(u.test(String(url).trim()))R.push([nm(e.name||e.title||e.titel),String(url).trim()])});return R}catch(x){}}
+ if(/^\[playlist\]/im.test(t)){let F={},N={};t.split('\n').forEach(l=>{let m=l.match(/^\s*(File|Title)(\d+)\s*=\s*(.*)$/i);if(m)(m[1].toLowerCase()=='file'?F:N)[m[2]]=m[3].trim()});
+  Object.keys(F).sort((a,b)=>a-b).forEach(k=>{if(u.test(F[k]))R.push([nm(N[k]),F[k]])});return R}
+ let name='';t.split('\n').forEach(l=>{l=l.trim();if(!l)return;
+  if(/^#EXTINF/i.test(l)){let c=l.indexOf(',');name=c>=0?l.slice(c+1):'';return}
+  if(l[0]=='#')return;
+  if(u.test(l)){R.push([nm(name),l]);name='';return}
+  let m=l.match(/^(.*?)[\t;,|]\s*"?(https?:\/\/[^\s"]+)"?\s*$/i)||l.match(/^"?(https?:\/\/[^\s";,]+)"?[\t;,|]\s*(.*)$/i);
+  if(m){if(/^"?https?:/i.test(m[1]))R.push([nm(m[2].replace(/^"|"$/g,'')),m[1].replace(/"/g,'')]);else R.push([nm(m[1].replace(/^"|"$/g,'')),m[2]])}});
+ return R}
+function impSt(app){let f=$('imf').files[0],m=$('im');if(!f){m.textContent='Bitte zuerst eine Datei wählen.';return}
+ if(f.size>200000){m.textContent='Die Datei ist zu groß.';return}
+ f.text().then(t=>{let R=parseList(t),https=!S.chip||S.chip.indexOf('S3')<0,skip=0;
+  R=R.filter(s=>{if(https&&/^https:/i.test(s[1])){skip++;return false}return s[1].length<=250});
+  R.forEach(s=>{if(!s[0]){try{s[0]=new URL(s[1]).hostname.replace(/^www\./,'')}catch(x){s[0]='Sender'}}s[0]=s[0].slice(0,40)});
+  if(!R.length){m.textContent='In der Datei wurden keine passenden Sender gefunden.'+(skip?' '+skip+' https-Sender übersprungen (geht nur mit dem ESP32-S3).':'');return}
+  let neu=app?ST.concat(R):R,cut=0;if(neu.length>50){cut=neu.length-50;neu=neu.slice(0,50)}
+  ST=neu.map(s=>[s[0],s[1]]);drawEd();
+  m.textContent=R.length+' Sender '+(app?'angehängt':'übernommen')+(skip?', '+skip+' https-Sender übersprungen (nur ESP32-S3)':'')+(cut?', '+cut+' abgeschnitten (höchstens 50)':'')+'. Bitte prüfen und oben auf Speichern tippen.';
+  $('sm').textContent='Noch nicht gespeichert.'})}
+function saveSt(){let b=ST.map(s=>s[0].replace(/[\t\n]/g,' ').trim()+'\t'+s[1].trim()).join('\n');
+ fetch('/api/stations',{method:'POST',headers:{'Content-Type':'text/plain'},body:b}).then(r=>r.text().then(t=>{$('sm').textContent=t;if(r.ok)loadSt()}))}
+const RAW='https://raw.githubusercontent.com/smo0601-collab/Internet-Radio-ESP32C3/firmware/',s3=()=>(S.chip||'').includes('S3');
+function newer(a,b){a=a.split('.').map(Number);b=b.split('.').map(Number);for(let i=0;i<3;i++)if((a[i]||0)!=(b[i]||0))return(a[i]||0)>(b[i]||0);return false}
+function chkUp(){let m=$('um');m.textContent='Suche ...';fetch(RAW+'version.json?t='+Date.now(),{cache:'no-store'}).then(r=>{if(!r.ok)throw 0;return r.json()}).then(v=>{let n=newer(v.ver,S.ver);NEW=n?v:null;
+ $('ub').style.display=n?'':'none';m.textContent=n?'Version '+v.ver+' ist verfügbar. '+(v.info||''):'Version '+S.ver+' ist aktuell.'}).catch(()=>m.textContent='GitHub ist nicht erreichbar. Hat dieses Gerät Internet?')}
+async function onlUp(){let m=$('um'),f=NEW&&NEW.files[s3()?'S3':'C3'];if(!f)return;try{m.textContent='Lade von GitHub ...';let r=await fetch(RAW+f.name+'?v='+NEW.ver);if(!r.ok)throw 0;let b=await r.blob();
+ if(b.size!=f.size){m.textContent='Der Download ist unvollständig. Bitte noch einmal versuchen.';return}$('ub').style.display='none';send(b,f.name)}catch(e){m.textContent='Der Download ist fehlgeschlagen.'}}
+function upd(){let f=$('fw').files[0];if(!f){$('um').textContent='Bitte Datei wählen';return}send(f,f.name)}
+function send(f,name){let m=$('um'),pr=$('up');
+ if(f.size>1960000){m.textContent='Die Datei ist zu groß ('+Math.round(f.size/1024)+' KB). Bitte die RetroRadio_…_update.bin nehmen, nicht die …_erstinstallation.bin.';return}
+ f.slice(0,16).arrayBuffer().then(b=>{b=new Uint8Array(b);if(b[0]!=0xE9){m.textContent='Das ist keine ESP32-Firmware. Bitte RetroRadio_…_update.bin wählen.';return}
+ if(S.chip&&b[12]!=(s3()?9:5)){m.textContent='Diese Datei ist für einen anderen Chip. Dieses Radio hat einen '+S.chip+(s3()?' (Datei mit „_S3_“ im Namen).':' (Datei ohne „_S3_“ im Namen).');return}
+ let fd=new FormData();fd.append('fw',f,name);let x=new XMLHttpRequest();x.open('POST','/update');pr.style.display='';
+ x.upload.onprogress=e=>{pr.value=e.loaded*100/e.total;m.textContent=e.loaded<e.total?'Übertrage zum Radio ... '+Math.round(pr.value)+' %':'Wird geschrieben und geprüft ...'};
+ x.onload=()=>{pr.style.display='none';m.textContent=x.status==401?'Nicht angemeldet: Seite neu laden, anmelden und erneut versuchen.':x.responseText;if(x.status==200)setTimeout(()=>location.reload(),15000)};
+ x.onerror=()=>{pr.style.display='none';m.textContent='Verbindung abgebrochen. Nach dem Neustart unter Diagnose → Protokoll anzeigen nachsehen.'};x.send(fd)})}
+function restore(i){let f=i.files[0],m=$('bm');i.value='';if(!f)return;if(f.size>40000){m.textContent='Das ist keine RetroRadio-Sicherung.';return}
+ if(!confirm('Einstellungen und Senderliste durch die Sicherung ersetzen?'))return;
+ f.text().then(t=>fetch('/api/backup',{method:'POST',headers:{'Content-Type':'text/plain'},body:t})).then(r=>r.text().then(t=>{m.textContent=t;if(r.ok){schedInit=0;loadSt()}})).catch(()=>m.textContent='Fehler')}
+const TAGE=['Mo','Di','Mi','Do','Fr','Sa','So'];
+function drawAl(){let a=S.al;if(!a)return;$('aon').checked=!!a.on;$('at').value=a.t;$('av').value=a.v;
+ $('ad').innerHTML=TAGE.map((d,i)=>'<label class="'+(a.d>>i&1?'on':'')+'"><input type="checkbox" '+(a.d>>i&1?'checked':'')+' onchange="this.parentNode.className=this.checked?\'on\':\'\'">'+d+'</label>').join('');
+ $('as').innerHTML='<option value="">zuletzt gehörter Sender</option>'+ST.map(s=>'<option value="'+esc(s[1])+'"'+(s[1]==a.u?' selected':'')+'>'+esc(s[0])+'</option>').join('')}
+function saveAl(){let d=0;document.querySelectorAll('#ad input').forEach((e,i)=>{if(e.checked)d|=1<<i});
+ post('/api/cmd?c=alarm','on='+($('aon').checked?1:0)+'&t='+$('at').value+'&v='+$('av').value+'&d='+d+'&u='+enc($('as').value),'alm')}
+const API=['de1','de2','fi1','all'];
+async function find(){let m=$('qm'),q=$('q').value.trim();if(!q){m.textContent='Bitte einen Namen eingeben.';return}m.textContent='Suche ...';$('res').innerHTML='';
+ let p='/json/stations/search?limit=60&hidebroken=true&order=clickcount&reverse=true&name='+enc(q)+($('qc').value?'&countrycode='+$('qc').value:''),L=null;
+ for(let h of API){try{let c=new AbortController(),t=setTimeout(()=>c.abort(),7000),r=await fetch('https://'+h+'.api.radio-browser.info'+p,{signal:c.signal});clearTimeout(t);if(r.ok){L=await r.json();break}}catch(e){}}
+ if(!L){m.textContent='Das Senderverzeichnis ist gerade nicht erreichbar.';return}
+ let seen={},n=L.length;RES=L.map(e=>({n:(e.name||'').replace(/[\t\n]/g,' ').trim().slice(0,40),u:e.url_resolved||e.url||'',c:(e.codec||'').toUpperCase(),b:e.bitrate,h:e.hls})).filter(e=>{
+  if(!e.n||!/^https?:\/\/\S+$/.test(e.u)||e.u.length>250||seen[e.u]||/OGG|OPUS|VORBIS/.test(e.c))return false;if(!s3()&&(!/^http:/.test(e.u)||e.c!='MP3'||e.h))return false;return seen[e.u]=1}).slice(0,25);
+ $('res').innerHTML=RES.map((e,i)=>'<li><div style="flex:1"><b>'+esc(e.n)+'</b><span class="small">'+esc(e.c)+(e.b?' · '+(+e.b)+' kbit/s':'')+'</span></div><button class="alt" onclick="prev('+i+')" title="Probehören">&#9654;</button><button onclick="addR('+i+',this)">+ Liste</button></li>').join('');
+ m.textContent=RES.length?'':n?'Gefunden, aber nichts davon kann dieses Radio abspielen'+(s3()?'.':' (nur MP3 über http).'):'Nichts gefunden.'}
+function prev(i){cmd('url','&u='+enc(RES[i].u)+'&n='+enc(RES[i].n))}
+function addR(i,b){if(ST.length>=50){$('qm').textContent='Die Liste ist voll (50 Sender).';return}if(ST.some(s=>s[1]==RES[i].u)){$('qm').textContent='Dieser Sender ist schon in der Liste.';return}
+ ST.push([RES[i].n,RES[i].u]);drawEd();b.disabled=true;b.textContent='✓';saveSt();$('qm').textContent=RES[i].n+' hinzugefügt.'}
+const DSP=[['Klassisch','Sendername, Titel als Lauftext und Senderskala'],['VU-Meter','Analoges Zeigerinstrument, folgt der Musik'],
+ ['Equalizer','16 Pegelbalken mit Spitzenwert-Anzeige'],['Oszilloskop','Die echte Wellenform der Musik, live'],
+ ['Welle','Drei Sinuskurven, Höhe und Tempo folgen der Musik'],
+ ['Klangfigur','Staub auf einer schwingenden Platte sammelt sich zu Klangfiguren, wechselt mit der Musik'],
+ ['Magisches Auge','Grün leuchtende Abstimmanzeige alter Röhrenradios, der Schatten schließt sich mit dem Pegel'],
+ ['Kassette','Spulen drehen sich, Band wandert, Zählwerk und Pegelstreifen auf dem Etikett'],
+ ['Lautsprecher','Membran pumpt mit dem Pegel, bei Schlägen laufen Schallwellen nach außen'],
+ ['Sternenflug','Sterne fliegen auf dich zu, Tempo nach Pegel, Warp-Stoß bei Schlägen'],
+ ['Wasserfall','Frequenzspektrum läuft von oben nach unten durch, Bass links, Höhen rechts'],
+ ['Kreis-Spektrum','Frequenzbalken strahlen rund um ein Oval, in der Mitte die Uhrzeit'],
+ ['Automatisch','Wechselt alle 2 Minuten zu einer anderen Anzeige, schont das Display']];
+function drawDsp(){dspS=S.disp;$('dsp').innerHTML=DSP.map((d,i)=>'<label><input type="radio" name="ds" value="'+i+'"'+(S.disp==i?' checked':'')+' onchange="cmd(\'disp\',\'&s='+i+'\')"><div><b>'+d[0]+'</b><span>'+d[1]+'</span></div></label>').join('')}
+function eqv(i){let v=+$('eq'+i).value;$('ev'+i).textContent=(v>0?'+':'')+v+' dB'}
+function eqs(){cmd('eq','&b='+$('eq0').value+'&m='+$('eq1').value+'&t='+$('eq2').value)}
+function diag(){fetch('/api/diag').then(r=>r.text()).then(t=>$('dg').textContent=t).catch(()=>{})}
+function showLog(c){fetch('/api/log'+(c?'?crash=1':'')).then(r=>r.text()).then(t=>{let l=$('lg');l.style.display='block';l.textContent=t;l.scrollTop=l.scrollHeight})}
+tab(location.hash.slice(1)||'radio');loadSt();setInterval(poll,2500);setInterval(()=>{if(T=='diag')diag()},5000);
+</script></body></html>

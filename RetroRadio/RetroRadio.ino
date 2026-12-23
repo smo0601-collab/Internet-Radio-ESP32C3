@@ -18,7 +18,7 @@
   Hinweis: Die bekannte Bibliothek "ESP32-audioI2S" läuft NICHT auf dem
   ESP32-C3 (Single-Core). Deshalb wird hier ESP8266Audio (Helix-MP3) benutzt.
   ESP32-C3: nur MP3-Streams über http:// (kein https, kein AAC).
-  ESP32-S3 (mit PSRAM): MP3, AAC/AAC+, FLAC, Opus, Vorbis über http und https,
+  ESP32-S3 (mit PSRAM): MP3, AAC/AAC+, FLAC, WAV über http und https,
   Playlisten (.m3u/.pls/.m3u8). Board „ESP32S3 Dev Module“, PSRAM „QSPI PSRAM“,
   Bibliothek ESP32-audioI2S statt ESP8266Audio.
 
@@ -66,11 +66,11 @@
 #include <ArduinoOTA.h>
 #include <LittleFS.h>
 #include <vector>
-#define FW_VERSION "2.1.0"
+#define FW_VERSION "3.0.0"
 #include "webui.h"
 
 // ---- Zielchip: ESP32-C3 (ESP8266Audio, nur MP3/http) oder ESP32-S3 mit PSRAM
-//      (ESP32-audioI2S: https, Playlisten, MP3/AAC/FLAC/Opus/Vorbis, großer Puffer im PSRAM)
+//      (ESP32-audioI2S: https, Playlisten, MP3/AAC/FLAC/WAV, großer Puffer im PSRAM)
 #if CONFIG_IDF_TARGET_ESP32S3
 #define RR_S3   1
 #define RR_CHIP "ESP32-S3"
@@ -174,6 +174,9 @@ struct StationEntry { String name; String url; };
 std::vector<StationEntry> stations;
 SemaphoreHandle_t stMutex;               // schützt "stations" gegen den Audio-Task
 #define NUM_STATIONS ((int)stations.size())
+#define TEMP_STATION 1000                // Probehören: Sender, der nicht in der Liste steht
+StationEntry tempSt;
+bool         tempOn = false;
 
 // =========================== WLAN / WEB =====================================
 #define AP_SSID        "RetroRadio-Setup"
@@ -247,7 +250,7 @@ volatile uint32_t specAt = 0;      // millis() der letzten Spektrum-Daten
 const char *audioCodec = "MP3";    // aktueller Codec (S3: vom Decoder)
 uint32_t    audioRate  = 0;        // Abtastrate in Hz
 
-enum CmdType : uint8_t { CMD_PLAY, CMD_STOP, CMD_VOL, CMD_RELEASE };   // RELEASE: Puffer freigeben (vor Updates)
+enum CmdType : uint8_t { CMD_PLAY, CMD_STOP, CMD_VOL, CMD_RELEASE, CMD_BEEP };   // RELEASE: Puffer freigeben (vor Updates), BEEP: Weckton
 struct AudioCmd { CmdType type; int16_t arg; };
 QueueHandle_t audioQ;
 
@@ -283,8 +286,29 @@ uint32_t dispWakeUntil = 0;         // per Taste kurz eingeschaltet
 uint8_t  dispStyle = 0;             // 0 Klassisch, 1 VU-Meter, 2 Equalizer, 3 Oszilloskop, 4 Welle
 const char *DISP_NAMES[DISP_N] = { "Klassisch", "VU-Meter", "Equalizer", "Oszilloskop", "Welle", "Klangfigur",
                                     "Magisches Auge", "Kassette", "Lautsprecher", "Sternenflug", "Wasserfall", "Kreis-Spektrum" };
+bool     dispAuto = false;          // Anzeige wechselt von selbst (Eintrag "Automatisch")
 bool standby    = false;
+bool sbClock    = false;            // dunkle Uhr im Standby
 uint32_t saveAt = 0;
+
+// ---------------- Wecker ----------------------------------------------------
+#define AL_FADE_MS    45000UL       // so lange wird die Musik lauter
+#define AL_BEEP_MS    25000UL       // spielt der Sender so lange nicht -> Weckton
+#define AL_SNOOZE_MIN 9
+#define AL_MAX_MS     3600000UL     // danach geht das Radio wieder in Standby
+enum AlState : uint8_t { AL_IDLE, AL_RING, AL_BEEP };
+struct { bool on; uint16_t t; uint8_t days; uint8_t vol; } al = { false, 6 * 60 + 30, 0x1F, 8 };  // days: Bit 0 = Mo ... 6 = So, 0 = einmalig
+String   alUrl;                     // Sender (URL, übersteht Umsortieren); leer = zuletzt gehörter
+volatile AlState alState = AL_IDLE;
+uint32_t alStart = 0, alOkAt = 0, alSnoozeAt = 0;
+int      alPrevVol = VOL_DEFAULT, alSent = 0;
+bool     alFade = false;
+uint8_t  alRow = 0;                 // Zeile im Menü
+
+// Standby übersteht Abstürze und Neustarts (nicht das Ausschalten): sonst spielt das Radio
+// nach einem Absturz mitten in der Nacht los.
+#define SB_MAGIC 0x53544259
+RTC_NOINIT_ATTR uint32_t rtcStandby;
 
 // ===========================================================================
 //                       DIAGNOSE / FEHLERPROTOKOLL
@@ -517,7 +541,8 @@ static void addLine(String &t, const char *fmt, ...) {
 #define RR_CPUSTATS 0
 #warning "RetroRadio: keine FreeRTOS-Laufzeitstatistik - CPU-Zeile in der Diagnose bleibt leer"
 #endif
-String cpuLine = RR_CPUSTATS ? "noch keine Messung" : "nicht verfuegbar (FreeRTOS-Statistik fehlt)";
+// fester Puffer statt String: der Audio-Task liest ihn, während die Hauptschleife ihn neu schreibt
+char cpuLine[140] = RR_CPUSTATS ? "noch keine Messung" : "nicht verfuegbar (FreeRTOS-Statistik fehlt)";
 static void cpuStatsUpdate() {
 #if RR_CPUSTATS
   const int MAXT = 40;
@@ -553,7 +578,7 @@ static void cpuStatsUpdate() {
     if (portNUM_PROCESSORS > 1) l += ", Kern1 " + String(100 - min(idle[1], (uint32_t)100)) + " %";
     l += " |";
     for (int a = 0; a < un && a < 6; a++) { l += ' '; l += u[a].nm; l += ' '; l += String(u[a].pct); l += '%'; }
-    cpuLine = l;
+    strlcpy(cpuLine, l.c_str(), sizeof(cpuLine));
   }
   pn = 0;
   for (UBaseType_t i = 0; i < n && pn < MAXT; i++) { ph[pn] = st[i].xHandle; prt[pn] = st[i].ulRunTimeCounter; pn++; }
@@ -593,7 +618,7 @@ String diagText() {
   add("                 Ausgabe blockiert %lu, laengste Pause zuletzt %lu ms  (CPU)",
       (unsigned long)dg.gaps, (unsigned long)lastMaxGap);
   add("Echtzeit:        %u %%  (unter 98 %% kommt der Decoder nicht hinterher)", dg.load);
-  add("CPU:             %s", cpuLine.c_str());
+  add("CPU:             %s", cpuLine);
   add("                 (PeriodicTask = Decoder, audio = Empfang, loopTask = Anzeige/Bedienung)");
   add("Fehler:          Sender nicht erreichbar %lu, Stream abgerissen %lu, Decoder %lu",
       (unsigned long)dg.httpErr, (unsigned long)dg.streamDrops, (unsigned long)dg.decErr);
@@ -613,6 +638,13 @@ String diagText() {
     else
       add("Partitionen:     KEIN Update-Bereich! Per USB mit Partition Scheme 'Minimal SPIFFS (... with OTA)' flashen");
   }
+  {
+    const esp_partition_t *bad = esp_ota_get_last_invalid_partition();
+    esp_app_desc_t d;
+    if (bad && esp_ota_get_partition_description(bad, &d) == ESP_OK)
+      add("Update:          letztes Update startete nicht richtig und wurde zurueckgenommen");
+  }
+  if (al.on) add("Wecker:          %s, %s", hhmm(al.t).c_str(), alarmDays().c_str());
   add("Stack frei:      Audio %u B, Hauptschleife %u B",
       audioTaskH ? (unsigned)uxTaskGetStackHighWaterMark(audioTaskH) : 0u,
       (unsigned)uxTaskGetStackHighWaterMark(nullptr));
@@ -621,7 +653,7 @@ String diagText() {
 }
 
 void diagSummary() {
-  dlog("[CPU] %s", cpuLine.c_str());
+  dlog("[CPU] %s", cpuLine);
   dlog("[Diag] Heap %uK (min %uK, Block %uK) | WLAN %d dBm | Rx %u kbit/s | Last %u%% | Puffer %u%% | leer %lu, blockiert %lu",
        ESP.getFreeHeap() / 1024, ESP.getMinFreeHeap() / 1024, ESP.getMaxAllocHeap() / 1024, WiFi.RSSI(),
        dg.kbps, dg.load, (unsigned)bufPct, (unsigned long)dg.underruns, (unsigned long)dg.gaps);
@@ -880,6 +912,15 @@ static void setTitle(const char *t) {
   xSemaphoreGive(titleMutex);
 }
 
+// URL zu einer Sendernummer (auch Probehören), läuft im Audio-Task
+static bool stationUrl(int idx, char *url, size_t n) {
+  xSemaphoreTake(stMutex, portMAX_DELAY);
+  bool valid = idx == TEMP_STATION || (idx >= 0 && idx < (int)stations.size());
+  if (valid) strlcpy(url, idx == TEMP_STATION ? tempSt.url.c_str() : stations[idx].url.c_str(), n);
+  xSemaphoreGive(stMutex);
+  return valid;
+}
+
 #if !RR_S3
 static void mdCallback(void *, const char *type, bool, const char *str) {
   if (strcmp(type, "StreamTitle") == 0) setTitle(str);
@@ -907,10 +948,7 @@ static bool openStream(int idx) {
   if (WiFi.status() != WL_CONNECTED) { playState = PS_ERROR; return false; }
 
   static char url[256];
-  xSemaphoreTake(stMutex, portMAX_DELAY);
-  bool valid = idx >= 0 && idx < (int)stations.size();
-  if (valid) strlcpy(url, stations[idx].url.c_str(), sizeof(url));
-  xSemaphoreGive(stMutex);
+  bool valid = stationUrl(idx, url, sizeof(url));
   if (!valid) { playState = PS_ERROR; return false; }
 
   dlog("[Audio] Verbinde: %s\n", url);
@@ -964,20 +1002,24 @@ static void audioTask(void *) {
   int      wantStation = -1;
   uint32_t retryAt = 0;
   uint32_t lastCallUs = 0, busyUs = 0, gapMaxWin = 0, winStart = millis(), lastGapLog = 0;
+  bool     beep = false;                       // Weckton (Rechteck 1 kHz: drei Töne, Pause)
+  uint32_t beepPos = 0;
 
   for (;;) {
     // Alle anstehenden Befehle abholen – nur der letzte Senderwunsch zählt
     AudioCmd c;
     int  playReq = -2;                         // -2 = nichts, -1 = stopp
-    bool release = false;
-    TickType_t wait = aMp3->isRunning() ? 0 : pdMS_TO_TICKS(50);
+    bool release = false, beepReq = false;
+    TickType_t wait = aMp3->isRunning() || beep ? 0 : pdMS_TO_TICKS(50);
     while (xQueueReceive(audioQ, &c, wait) == pdTRUE) {
       wait = 0;
       if (c.type == CMD_VOL)  aOut->SetGain(volToGain(c.arg));
-      if (c.type == CMD_PLAY) playReq = c.arg;
-      if (c.type == CMD_STOP) playReq = -1;
+      if (c.type == CMD_PLAY) { playReq = c.arg; beepReq = false; }
+      if (c.type == CMD_STOP) { playReq = -1; beepReq = false; }
+      if (c.type == CMD_BEEP) { playReq = -1; beepReq = true; }
       if (c.type == CMD_RELEASE) release = true;
     }
+    if (beep && (playReq != -2 || release)) { beep = false; aOut->stop(); }
     // Erst NACH dem Abholen zurücksetzen: sonst bricht das Vorpuffern den
     // gerade angeforderten Sender sofort wieder ab (Fehler in 1.6).
     // Liegt inzwischen schon ein neuer Wunsch in der Warteschlange, bleibt das Flag stehen.
@@ -999,6 +1041,20 @@ static void audioTask(void *) {
       if (!openStream(wantStation)) retryAt = millis() + RETRY_MS;
     }
     if (playReq != -2 || release) lastCallUs = 0;
+    if (beepReq && !release) {
+      aOut->SetRate(44100);
+      beep = aOut->begin();
+      beepPos = 0;
+    }
+    if (beep) {
+      for (int i = 0; i < 1024; i++) {
+        uint32_t t = beepPos % 44100;
+        int16_t v = (t < 26460 && t % 8820 < 5292) ? ((t / 22) & 1 ? 9000 : -9000) : 0, smp[2] = { v, v };
+        if (!aOut->ConsumeSample(smp)) break;
+        beepPos++;
+      }
+      vTaskDelay(1);
+    }
 
     if (aMp3->isRunning()) {
       uint32_t t0 = micros(), ur = dg.underruns;
@@ -1139,10 +1195,7 @@ static void applyTone() {
 
 static bool s3Open(int idx) {
   static char url[256];
-  xSemaphoreTake(stMutex, portMAX_DELAY);
-  bool valid = idx >= 0 && idx < (int)stations.size();
-  if (valid) strlcpy(url, stations[idx].url.c_str(), sizeof(url));
-  xSemaphoreGive(stMutex);
+  bool valid = stationUrl(idx, url, sizeof(url));
   setTitle("");
   s3Bitrate = 0;
   specAt = 0;
@@ -1162,7 +1215,40 @@ static bool s3Open(int idx) {
   return true;
 }
 
+// Weckton als kleine WAV-Datei (1 s, 16 kHz, Mono): drei Töne, Pause
+#define BEEP_FILE "/wecker.wav"
+static void makeBeepFile() {
+  const uint32_t N = 16000, bytes = N * 2;
+  if (LittleFS.exists(BEEP_FILE)) {
+    File e = LittleFS.open(BEEP_FILE, "r");
+    bool ok = e && e.size() == bytes + 44;
+    if (e) e.close();
+    if (ok) return;
+  }
+  File f = LittleFS.open(BEEP_FILE, "w");
+  if (!f) return;
+  uint8_t h[44];
+  auto u32 = [&](int o, uint32_t v) { for (int i = 0; i < 4; i++) h[o + i] = v >> (8 * i); };
+  memcpy(h, "RIFF", 4);      u32(4, 36 + bytes);
+  memcpy(h + 8, "WAVEfmt ", 8); u32(16, 16);
+  u32(20, 1 | (1UL << 16));                         // PCM, 1 Kanal
+  u32(24, N); u32(28, N * 2);
+  u32(32, 2 | (16UL << 16));                        // 2 Bytes je Abtastwert, 16 Bit
+  memcpy(h + 36, "data", 4); u32(40, bytes);
+  f.write(h, 44);
+  int16_t b[160];
+  for (uint32_t i = 0; i < N; i += 160) {
+    for (int k = 0; k < 160; k++) {
+      uint32_t t = i + k;
+      b[k] = (t < 9600 && t % 3200 < 1920) ? (int16_t)(11000 * sinf(2 * PI * 1000 * t / N)) : 0;
+    }
+    f.write((uint8_t *)b, sizeof(b));
+  }
+  f.close();
+}
+
 static void audioTask(void *) {
+  makeBeepFile();
   if (!psramFound())
     dlog("[Audio] WARNUNG: kein PSRAM! Arduino IDE: Werkzeuge -> PSRAM -> \"QSPI PSRAM\" waehlen");
   audio = new Audio();
@@ -1184,12 +1270,12 @@ static void audioTask(void *) {
 
   int      want = -1;
   uint32_t retryAt = 0, winStart = millis(), emptySince = 0;
-  bool     underrunLogged = false;
+  bool     underrunLogged = false, beep = false;
 
   for (;;) {
     AudioCmd c;
     int  playReq = -2;
-    bool release = false;
+    bool release = false, beepReq = false;
     // Bei gut gefülltem Puffer nur alle 10 ms nachladen: jede Runde liest/entschlüsselt sonst
     // ein paar hundert Byte und verdrängt Daten des Decoders aus dem gemeinsamen Cache.
     // Beim Spielen höchstens alle 5 ms (Puffer unter 40 %) bzw. 10 ms nachladen. loop() liest alles,
@@ -1201,10 +1287,12 @@ static void audioTask(void *) {
     while (xQueueReceive(audioQ, &c, wait) == pdTRUE) {
       wait = 0;
       if (c.type == CMD_VOL)  audio->setVolume(c.arg);
-      if (c.type == CMD_PLAY) playReq = c.arg;
-      if (c.type == CMD_STOP) playReq = -1;
+      if (c.type == CMD_PLAY) { playReq = c.arg; beepReq = false; }
+      if (c.type == CMD_STOP) { playReq = -1; beepReq = false; }
+      if (c.type == CMD_BEEP) { playReq = -1; beepReq = true; }
       if (c.type == CMD_RELEASE) release = true;
     }
+    if (playReq != -2 || release) { beep = false; emptySince = 0; }
     audioReqPending = uxQueueMessagesWaiting(audioQ) > 0;
     if (eqDirty) { eqDirty = false; applyTone(); }
     audio->settings.SPECTRUM = false;                // Spektrum rechnet die Anzeige selbst (Kern 1), nicht der Decoder
@@ -1223,6 +1311,11 @@ static void audioTask(void *) {
       want = playReq;
       audio->stopSong();
       if (!s3Open(want)) retryAt = millis() + RETRY_MS;
+    }
+
+    if (beepReq && !release) beep = true;
+    if (beep && !audio->isRunning()) {               // Datei endlos wiederholen
+      if (!audio->connecttoFS(LittleFS, BEEP_FILE)) { dlog("[Wecker] Weckton nicht abspielbar"); beep = false; }
     }
 
     audio->loop();
@@ -1246,6 +1339,15 @@ static void audioTask(void *) {
             underrunLogged = true;
             dg.underruns++;
             dlog("[Audio] Puffer leer -> Aussetzer Nr. %lu (WLAN %d dBm)", (unsigned long)dg.underruns, WiFi.RSSI());
+          }
+          if (emptySince && millis() - emptySince > 10000) {   // Verbindung steht, es kommt aber nichts mehr
+            dlog("[Audio] seit 10 s keine Daten -> neu verbinden");
+            emptySince = 0; underrunLogged = false;
+            dg.streamDrops++;
+            audio->stopSong();
+            run = false;
+            playState = PS_ERROR;
+            retryAt = millis();
           }
         } else { emptySince = 0; underrunLogged = false; }
       }
@@ -1277,7 +1379,7 @@ static void audioTask(void *) {
       }
       if (rt && rt < 97 && bufPct > 10)
         dlog("[Audio] Decoder zu langsam: %lu %% Echtzeit, laengste Pause %lu ms, Anzeige %d | CPU %s",
-             (unsigned long)rt, (unsigned long)dg.maxGapMs, dispStyle, cpuLine.c_str());
+             (unsigned long)rt, (unsigned long)dg.maxGapMs, dispStyle, cpuLine);
       lastMaxGap = dg.maxGapMs;
       dg.maxGapMs = 0;
     }
@@ -1304,7 +1406,9 @@ static void audioSend(CmdType t, int arg = 0) {
 
 static void releaseAudioForUpdate() {
   wantPlay = false;
-  u8g2.setPowerSave(0);                              // Fortschritt auch bei abgeschaltetem Display zeigen
+  bool was = standby;
+  standbyDisplay(false);                             // Fortschritt auch bei abgeschaltetem Display zeigen
+  if (was) rtcStandby = SB_MAGIC;                    // nach dem Update still bleiben
   audioSend(CMD_RELEASE);
   uint32_t t0 = millis();
   while (bufSize != 0 && millis() - t0 < 2000) delay(10);
@@ -1375,7 +1479,7 @@ static bool pollKeys(KeyEvent &e) {
 //                                ANZEIGE / UI
 // ===========================================================================
 enum Screen : uint8_t { SCR_RADIO, SCR_MENU, SCR_STATIONS, SCR_WIFI_SCAN,
-                        SCR_WIFI_PASS, SCR_CONTRAST, SCR_SLEEP, SCR_INFO, SCR_PORTAL, SCR_DISP, SCR_EQ };
+                        SCR_WIFI_PASS, SCR_CONTRAST, SCR_SLEEP, SCR_INFO, SCR_PORTAL, SCR_DISP, SCR_EQ, SCR_ALARM };
 uint8_t eqRow = 0;
 Screen screen = SCR_RADIO;
 bool   dirty  = true;
@@ -1404,8 +1508,8 @@ const char CHARSET[] =
 const int CHARSET_LEN = sizeof(CHARSET) - 1;
 
 const char *MENU_ITEMS[] = { "Senderliste", "WLAN per Handy", "WLAN per Tasten", "Anzeige", "Klang",
-                             "Helligkeit", "Schlaf-Timer", "Info", "Standby" };
-const int MENU_N = 9;
+                             "Wecker", "Helligkeit", "Schlaf-Timer", "Info", "Standby" };
+const int MENU_N = 10;
 
 // ------------------------------------------------------------------------
 static void drawWifiIcon(int x, int y) {               // y = Unterkante
@@ -1453,6 +1557,7 @@ static const char *statusLine() {
 }
 
 static const char *curName() {
+  if (tempOn && pendingStation < 0) return tempSt.name.c_str();
   int shown = pendingStation >= 0 ? pendingStation : curStation;
   return shown < NUM_STATIONS ? stations[shown].name.c_str() : "-";
 }
@@ -1480,7 +1585,11 @@ static void drawStatusBar() {
   u8g2.drawStr(0, 8, tb);
   u8g2.setFont(u8g2_font_5x8_tf);
   u8g2.drawStr(36, 8, db);
-  if (sleepAt) { u8g2.setFont(u8g2_font_4x6_tf); u8g2.drawStr(86, 7, "Zz"); }
+  if (sleepAt) { u8g2.setFont(u8g2_font_4x6_tf); u8g2.drawStr(84, 7, "Zz"); }
+  if (al.on) {                                         // kleine Glocke = Wecker gestellt
+    u8g2.drawPixel(96, 1); u8g2.drawHLine(95, 2, 3); u8g2.drawBox(94, 3, 5, 3);
+    u8g2.drawHLine(93, 6, 7); u8g2.drawPixel(96, 8);
+  }
   if (WiFi.status() == WL_CONNECTED) {                 // Signal in dBm klein neben den Balken
     char r[6]; snprintf(r, sizeof(r), "%d", WiFi.RSSI());
     u8g2.setFont(u8g2_font_4x6_tf);
@@ -2042,9 +2151,17 @@ static void drawRadio() {
 }
 
 static void setDispStyle(int s) {
-  dispStyle = constrain(s, 0, DISP_N - 1);
-  prefs.putUChar("dSty", dispStyle);
+  s = constrain(s, 0, DISP_N);
+  dispAuto = s == DISP_N;                          // letzter Eintrag: Automatisch
+  if (dispAuto) nextAutoStyle(); else dispStyle = s;
+  prefs.putUChar("dSty", s);
   dirty = true;
+}
+
+// zufällige andere animierte Anzeige (alle 2 min, schont nebenbei das OLED)
+static void nextAutoStyle() {
+  int n = 1 + esp_random() % (DISP_N - 2);         // 1 ... DISP_N-2, die aktuelle überspringen
+  dispStyle = n >= dispStyle && dispStyle > 0 ? n + 1 : n;
 }
 
 static void drawClassic() {
@@ -2053,7 +2170,7 @@ static void drawClassic() {
 
   // Sendername groß, zentriert
   u8g2.setFont(u8g2_font_helvB10_tf);
-  const char *nm = shown < NUM_STATIONS ? stations[shown].name.c_str() : "-";
+  const char *nm = curName();
   int w = u8g2.getUTF8Width(nm);
   if (w > 128) { u8g2.setFont(u8g2_font_7x13B_tf); w = u8g2.getUTF8Width(nm); }
   u8g2.drawUTF8(max(0, (128 - w) / 2), 26, nm);
@@ -2066,7 +2183,7 @@ static void drawClassic() {
     u8g2.drawFrame(6, 47, 116, 10);
     u8g2.drawBox(8, 49, 112 * volume / VOL_MAX, 6);
     u8g2.setFont(u8g2_font_4x6_tf);
-    u8g2.drawStr(6, 63, "Lautst\xC3\xA4rke");
+    u8g2.drawUTF8(6, 63, "Lautst\xC3\xA4rke");
   } else drawDial(shown);
 }
 
@@ -2121,7 +2238,7 @@ static void drawList(const char *title, int n, const char *(*item)(int), int mar
 
 static const char *stationItem(int i) { return stations[i].name.c_str(); }
 static const char *menuItem(int i)    { return MENU_ITEMS[i]; }
-static const char *dispItem(int i)    { return DISP_NAMES[i]; }
+static const char *dispItem(int i)    { return i < DISP_N ? DISP_NAMES[i] : "Automatisch"; }
 static String netBuf;
 static const char *netItem(int i) {
   if (i == numNets) return "[Neu suchen]";
@@ -2222,20 +2339,96 @@ static void message(const char *l1, const char *l2 = "") {
   u8g2.sendBuffer();
 }
 
+// ---------------- Wecker: Texte und Bildschirme ----------------
+static const uint8_t AL_PRESET[4] = { 0x7F, 0x1F, 0x60, 0 };
+static String alarmDays() {
+  static const char *D[7] = { "Mo", "Di", "Mi", "Do", "Fr", "Sa", "So" };
+  if (al.days == 0x7F) return "t\xC3\xA4glich";
+  if (al.days == 0x1F) return "Mo-Fr";
+  if (al.days == 0x60) return "Sa+So";
+  if (al.days == 0)    return "einmalig";
+  String t;
+  for (int i = 0; i < 7; i++) if (al.days >> i & 1) { if (t.length()) t += ' '; t += D[i]; }
+  return t;
+}
+
+static void drawAlarmBar() {                          // unterste Zeile, solange der Wecker läuft
+  u8g2.drawBox(0, 52, 128, 12);
+  u8g2.setDrawColor(0);
+  u8g2.setFont(u8g2_font_5x8_tf);
+  u8g2.drawUTF8(3, 61, "OK +9 min");
+  u8g2.drawUTF8(72, 61, "Men\xC3\xBC: aus");
+  u8g2.setDrawColor(1);
+}
+
+static void drawAlarmScreen() {
+  drawHeader("Wecker");
+  char b[16];
+  snprintf(b, sizeof(b), "%02d:%02d", al.t / 60, al.t % 60);
+  u8g2.setFont(u8g2_font_logisoso20_tn);
+  int w = u8g2.getStrWidth(b), x = 4;
+  u8g2.drawStr(x, 37, b);
+  if (alRow == 1) u8g2.drawBox(x, 40, w * 2 / 5, 2);                    // Stunden
+  if (alRow == 2) u8g2.drawBox(x + w * 3 / 5, 40, w * 2 / 5, 2);        // Minuten
+  u8g2.setFont(u8g2_font_6x10_tf);
+  const char *o = al.on ? "Ein" : "Aus";
+  if (alRow == 0) { u8g2.drawBox(84, 18, 28, 13); u8g2.setDrawColor(0); }
+  u8g2.drawStr(89, 28, o);
+  u8g2.setDrawColor(1);
+  String d = alarmDays();
+  if (d.length() > 20) u8g2.setFont(u8g2_font_4x6_tf);
+  int dw = u8g2.getUTF8Width(d.c_str());
+  if (alRow == 3) { u8g2.drawBox(2, 44, min(dw + 6, 126), 12); u8g2.setDrawColor(0); }
+  u8g2.drawUTF8(5, 53, d.c_str());
+  u8g2.setDrawColor(1);
+  u8g2.setFont(u8g2_font_4x6_tf);
+  u8g2.drawStr(0, 63, "^v \xE4ndern   OK weiter   * fertig");
+}
+
+// Dunkle Uhr im Standby. Wandert jede Minute ein Stück, damit nichts ins OLED einbrennt.
+static void drawStandbyClock() {
+  struct tm t;
+  u8g2.clearBuffer();
+  if (getLocalTime(&t, 0) && t.tm_year >= 120) {
+    char b[8];
+    snprintf(b, sizeof(b), "%02d:%02d", t.tm_hour, t.tm_min);
+    u8g2.setFont(u8g2_font_logisoso24_tn);
+    int w = u8g2.getStrWidth(b);
+    int x = (t.tm_min * 13) % max(1, 128 - w), y = 25 + (t.tm_min * 7) % 14;
+    u8g2.drawStr(x, y, b);
+    u8g2.setFont(u8g2_font_5x8_tf);
+    String l;
+    if (alSnoozeAt) l = "Schlummern";
+    else if (al.on) l = "Wecker " + hhmm(al.t);
+    if (l.length()) u8g2.drawStr(min(x, 128 - 5 * (int)l.length()), y + 12, l.c_str());
+  }
+  u8g2.sendBuffer();
+}
+
+// Display passend zum Zustand schalten (einzige Stelle, die "standby" ändert)
+static void standbyDisplay(bool on) {
+  standby = on;
+  rtcStandby = on ? SB_MAGIC : 0;
+  if (!on) { u8g2.setContrast(contrast); u8g2.setPowerSave(0); }
+  else if (sbClock && !dispSleep) { drawStandbyClock(); u8g2.setContrast(1); u8g2.setPowerSave(0); }
+  else u8g2.setPowerSave(1);
+}
+
 static void render() {
   if (standby) return;
   if (dispSleep && !dispWakeUntil) return;
   u8g2.clearBuffer();
   switch (screen) {
-    case SCR_RADIO:     drawRadio(); break;
+    case SCR_RADIO:     drawRadio(); if (alState) drawAlarmBar(); break;
     case SCR_MENU:      drawList("Men\xC3\xBC", MENU_N, menuItem, -1); break;
     case SCR_STATIONS:  drawList("Sender", NUM_STATIONS, stationItem, curStation); break;
     case SCR_WIFI_SCAN: drawList("WLAN w\xC3\xA4hlen", numNets + 1, netItem, -1); break;
     case SCR_WIFI_PASS: drawPassword(); break;
     case SCR_CONTRAST:  drawContrast(); break;
     case SCR_SLEEP:     drawList("Schlaf-Timer", 5, sleepItem, -1); break;
-    case SCR_DISP:      drawList("Anzeige", DISP_N, dispItem, dispStyle); break;
+    case SCR_DISP:      drawList("Anzeige", DISP_N + 1, dispItem, dispAuto ? DISP_N : dispStyle); break;
     case SCR_EQ:        drawEqScreen(); break;
+    case SCR_ALARM:     drawAlarmScreen(); break;
     case SCR_INFO:      drawInfo(); break;
     case SCR_PORTAL:    drawPortal(); break;
   }
@@ -2257,13 +2450,31 @@ static void playStation(int i) {
   if (NUM_STATIONS == 0) return;
   curStation = (i + NUM_STATIONS) % NUM_STATIONS;
   pendingStation = -1;
+  tempOn = false;
   titleCopy[0] = 0;
   wantPlay = true;
   audioSend(CMD_PLAY, curStation);
   scheduleSave();
 }
 
+// Probehören: beliebige URL, ohne sie in die Liste aufzunehmen
+static bool playUrl(String url, String name) {
+  url.trim(); name.trim();
+  if (!urlOk(url)) return false;
+  xSemaphoreTake(stMutex, portMAX_DELAY);
+  tempSt.url = url;
+  tempSt.name = name.length() ? name.substring(0, 40) : String("Probeh\xC3\xB6ren");
+  xSemaphoreGive(stMutex);
+  pendingStation = -1;
+  tempOn = true;
+  titleCopy[0] = 0;
+  wantPlay = true;
+  audioSend(CMD_PLAY, TEMP_STATION);
+  return true;
+}
+
 static void setVolume(int v) {
+  alFade = false;
   volume = constrain(v, 0, VOL_MAX);
   audioSend(CMD_VOL, volume);
   volShownUntil = millis() + 1500;
@@ -2271,21 +2482,122 @@ static void setVolume(int v) {
 }
 
 static void enterStandby(bool on) {
-  standby = on;
+  if (alState) { alState = AL_IDLE; volume = alPrevVol; scheduleSave(); }   // Wecker ist damit erledigt
+  alFade = false;
   if (on) {
     audioSend(CMD_STOP);
+    audioSend(CMD_VOL, volume);                          // nach Ausblenden/Wecker wieder normal
     wantPlay = false;
-    sleepAt = 0;
-    message("Gute Nacht", "");
+    sleepAt = 0; sleepSel = 0;
+    u8g2.setContrast(contrast);
+    message(alSnoozeAt ? "Schlummern" : "Gute Nacht", alSnoozeAt ? "9 Minuten" : "");
     delay(700);
-    u8g2.setPowerSave(1);
+    standbyDisplay(true);
   } else {
-    u8g2.setPowerSave(0);
+    alSnoozeAt = 0;
+    standbyDisplay(false);
     if (dispSleep) dispWakeUntil = millis() + 30000;      // Zeitplan: Display nur kurz an
     screen = SCR_RADIO;
+    audioSend(CMD_VOL, volume);
     playStation(curStation);
   }
   dirty = true;
+}
+
+// ---------------- Wecker ----------------
+static void saveAlarm() {
+  prefs.putBool("alOn", al.on);
+  prefs.putUShort("alT", al.t);
+  prefs.putUChar("alD", al.days);
+  prefs.putUChar("alV", al.vol);
+  prefs.putString("alU", alUrl);
+}
+
+static void alarmRing() {
+  if (alState) return;
+  dlog("[Wecker] klingelt");
+  alSnoozeAt = 0;
+  sleepAt = 0; sleepSel = 0;
+  if (standby) standbyDisplay(false);
+  if (dispSleep) { u8g2.setPowerSave(0); dispWakeUntil = millis() + AL_MAX_MS; }
+  alPrevVol = volume;
+  volume = al.vol;
+  alState = AL_RING;
+  alStart = alOkAt = millis();
+  alFade = true; alSent = 1;
+  audioSend(CMD_VOL, 1);
+  if (!portalActive) screen = SCR_RADIO;
+  int idx = curStation;
+  if (alUrl.length())
+    for (int i = 0; i < NUM_STATIONS; i++) if (stations[i].url == alUrl) { idx = i; break; }
+  playStation(idx);
+  dirty = true;
+}
+
+static void alarmSnooze() {
+  dlog("[Wecker] schlummern");
+  alSnoozeAt = millis() + AL_SNOOZE_MIN * 60000UL;
+  if (!alSnoozeAt) alSnoozeAt = 1;
+  enterStandby(true);
+}
+
+// jede Runde aus loop(): Weckzeit prüfen, lauter werden, Ersatzton, Ende nach 1 h
+static void alarmTick() {
+  uint32_t now = millis();
+  if (alSnoozeAt && (int32_t)(now - alSnoozeAt) >= 0) { alarmRing(); return; }
+  static uint32_t lastChk = 0;
+  static int fired = -1;
+  if (al.on && screen != SCR_ALARM && now - lastChk >= 1000) {   // nicht beim Einstellen losgehen
+    lastChk = now;
+    struct tm t;
+    if (getLocalTime(&t, 0) && t.tm_year >= 120 && t.tm_hour * 60 + t.tm_min == al.t) {
+      int key = t.tm_yday * 1440 + al.t;
+      bool day = al.days == 0 || (al.days >> ((t.tm_wday + 6) % 7) & 1);
+      if (day && key != fired) {
+        fired = key;
+        if (al.days == 0) { al.on = false; saveAlarm(); }        // einmalig
+        alarmRing();
+        return;
+      }
+    }
+  }
+  if (!alState) return;
+  if (alFade) {
+    uint32_t el = now - alStart;
+    int v = alarmFadeLevel(el, volume);
+    if (v != alSent) { alSent = v; audioSend(CMD_VOL, v); }
+    if (el >= AL_FADE_MS) alFade = false;
+  }
+  if (playState == PS_PLAYING) alOkAt = now;
+  if (alState == AL_RING && now - alOkAt > AL_BEEP_MS) {
+    dlog("[Wecker] Sender spielt nicht -> Weckton");
+    alState = AL_BEEP;
+    alFade = false;
+    wantPlay = false;
+    volume = max(volume, VOL_MAX / 2);
+    audioSend(CMD_VOL, volume);
+    audioSend(CMD_BEEP);
+    dirty = true;
+  }
+  if (now - alStart > AL_MAX_MS) { dlog("[Wecker] nach 60 min beendet"); enterStandby(true); }
+}
+
+static int alarmFadeLevel(uint32_t el, int target) {     // 1 ... target in AL_FADE_MS
+  if (el >= AL_FADE_MS) return target;
+  return max(1, (int)((uint64_t)target * el / AL_FADE_MS));
+}
+
+// Schlaf-Timer: in den letzten 30 s ausblenden
+static void sleepFade(uint32_t now) {
+  static int sent = -1;
+  int32_t rem = (int32_t)(sleepAt - now);
+  if (sleepAt && !standby && rem < 30000) {
+    int v = max(0, (int)(volume * max<int32_t>(rem, 0) / 30000));
+    if (v != sent) { sent = v; audioSend(CMD_VOL, v); }
+  } else if (sent >= 0) {
+    sent = -1;
+    if (!alState) audioSend(CMD_VOL, volume);             // Timer abgebrochen
+  }
 }
 
 // ---------------- An-/Auszeit ----------------
@@ -2310,7 +2622,7 @@ static bool inOffWindow(int m) {
 static void setDispSleep(bool on) {
   dispSleep = on;
   dispWakeUntil = 0;
-  if (!standby) u8g2.setPowerSave(on ? 1 : 0);
+  if (standby) standbyDisplay(true); else u8g2.setPowerSave(on ? 1 : 0);
   dirty = true;
 }
 
@@ -2363,7 +2675,17 @@ static void openWifiSetup() {
 //                     SENDERLISTE IM FLASH (LittleFS)
 // ===========================================================================
 // Format /stations.txt: eine Zeile pro Sender, "Name<TAB>URL"
-static bool parseStations(const String &txt, std::vector<StationEntry> &out, String &err) {
+static bool urlOk(const String &u) {
+#if RR_S3
+  bool ok = u.startsWith("http://") || u.startsWith("https://");
+#else
+  bool ok = u.startsWith("http://");
+#endif
+  return ok && u.length() <= 250;
+}
+
+// skip != nullptr: unbrauchbare Zeilen überspringen und zählen, statt alles abzulehnen
+static bool parseStations(const String &txt, std::vector<StationEntry> &out, String &err, int *skip = nullptr) {
   out.clear();
   int start = 0;
   while (start < (int)txt.length()) {
@@ -2375,7 +2697,10 @@ static bool parseStations(const String &txt, std::vector<StationEntry> &out, Str
     int tab = line.indexOf('\t');
     if (tab < 0) {
       line.trim();
-      if (line.length()) { err = "Format falsch: " + line; return false; }
+      if (line.length()) {
+        if (!skip) { err = "Format falsch: " + line; return false; }
+        (*skip)++;
+      }
       continue;
     }
     StationEntry e;
@@ -2384,6 +2709,7 @@ static bool parseStations(const String &txt, std::vector<StationEntry> &out, Str
     e.name.trim(); e.url.trim();
     if (!e.name.length()) e.name = "Sender " + String((int)out.size() + 1);
     if (e.name.length() > 40) e.name = e.name.substring(0, 40);
+    if (skip && (!urlOk(e.url) || (int)out.size() >= MAX_STATIONS)) { (*skip)++; continue; }
 #if RR_S3
     if (!e.url.startsWith("http://") && !e.url.startsWith("https://")) { err = e.name + ": URL muss mit http:// oder https:// beginnen"; return false; }
 #else
@@ -2403,24 +2729,35 @@ static String stationsToText() {
   return t;
 }
 
+// Stromausfall-sicher: erst vollständig in eine neue Datei schreiben, dann tauschen.
+// Beim Laden zählt die erste brauchbare von stations.txt, .bak, .neu.
 static bool saveStations() {
-  File f = LittleFS.open("/stations.txt", "w");
+  String t = stationsToText();
+  File f = LittleFS.open("/stations.neu", "w");
   if (!f) return false;
-  f.print(stationsToText());
+  size_t w = f.print(t);
   f.close();
-  return true;
+  if (w != t.length()) { LittleFS.remove("/stations.neu"); return false; }
+  LittleFS.remove("/stations.bak");
+  LittleFS.rename("/stations.txt", "/stations.bak");       // fehlt beim ersten Start
+  return LittleFS.rename("/stations.neu", "/stations.txt");
 }
 
 static void loadStations() {
   std::vector<StationEntry> v;
   String err;
   bool fromFile = false;
-  if (LittleFS.exists("/stations.txt")) {
-    File f = LittleFS.open("/stations.txt", "r");
+  static const char *F[3] = { "/stations.txt", "/stations.bak", "/stations.neu" };
+  for (int i = 0; i < 3 && !v.size(); i++) {
+    if (!LittleFS.exists(F[i])) continue;
+    File f = LittleFS.open(F[i], "r");
     String t = f.readString();
     f.close();
-    if (parseStations(t, v, err)) fromFile = true;
-    else { dlog("[Sender] Datei fehlerhaft: %s\n", err.c_str()); v.clear(); }
+    int skip = 0;
+    if (!parseStations(t, v, err, &skip)) { dlog("[Sender] %s unbrauchbar: %s", F[i], err.c_str()); v.clear(); continue; }
+    if (skip) dlog("[Sender] %s: %d unbrauchbare Zeilen uebersprungen", F[i], skip);
+    if (i) dlog("[Sender] Liste aus %s wiederhergestellt", F[i]);
+    fromFile = i == 0;
   }
   if (v.empty())
     for (int i = 0; i < NUM_DEFAULT_STATIONS; i++)
@@ -2486,7 +2823,6 @@ static void startArduinoOta() {
     otaRunning = true;
     otaBytes = 0; otaLastMs = millis();
     releaseAudioForUpdate();
-    if (standby) { standby = false; u8g2.setPowerSave(0); }
     dlog("[OTA] Update aus der Arduino-IDE startet");
     otaProgressScreen("WLAN-Update", 0);
   });
@@ -2583,7 +2919,22 @@ static void stopPortal() {
 // ===========================================================================
 static const char *TXT = "text/plain; charset=utf-8";
 
+// Anfragen, die eine fremde Webseite im Hintergrund auslöst (CSRF), abweisen: Browser schicken bei
+// POST die Herkunft mit. Programme ohne Browser (curl, Home Assistant) senden sie nicht.
+static bool originOk() {
+  String o = server.header("Origin");
+  if (!o.length()) return true;
+  int p = o.indexOf("://");
+  return p > 0 && o.substring(p + 3).equalsIgnoreCase(server.hostHeader());
+}
+
+static void sendGz(const char *type, const uint8_t *data, size_t n) {
+  server.sendHeader("Content-Encoding", "gzip");
+  server.send_P(200, type, (PGM_P)data, n);
+}
+
 static bool checkAuth() {
+  if (server.method() == HTTP_POST && !originOk()) { server.send(403, TXT, "Fremde Herkunft abgelehnt"); return false; }
   if (portalActive) {                              // im Setup nur die Setup-Seite
     server.sendHeader("Location", "/", true);
     server.send(302, TXT, "");
@@ -2597,19 +2948,17 @@ static bool checkAuth() {
 }
 
 static void handleRoot() {
-  if (portalActive) {
-    String h = SETUP_HTML;
-    h.replace("%NEEDADMIN%", adminIsCustom ? "false" : "true");
-    server.send(200, "text/html; charset=utf-8", h);
-    return;
-  }
+  server.sendHeader("Cache-Control", "no-cache");
+  if (portalActive) { sendGz("text/html; charset=utf-8", SETUP_GZ, sizeof(SETUP_GZ)); return; }
   if (!checkAuth()) return;
-  server.send_P(200, "text/html; charset=utf-8", MAIN_HTML);
+  sendGz("text/html; charset=utf-8", MAIN_GZ, sizeof(MAIN_GZ));
 }
 
-static void handleCss() {
-  server.sendHeader("Cache-Control", "max-age=86400");
-  server.send_P(200, "text/css", STYLE_CSS);
+static void handleCss() { sendGz("text/css", STYLE_GZ, sizeof(STYLE_GZ)); }
+
+static void handleNeed() {                         // Einrichtungsseite: Admin-Passwort noch nötig?
+  if (!portalActive) { server.send(404, TXT, ""); return; }
+  server.send(200, TXT, adminIsCustom ? "0" : "1");
 }
 
 static void handleScan() {
@@ -2635,7 +2984,7 @@ static void handleSave() {
     prefs.putBool("adminSet", true);
     adminIsCustom = true;
   }
-  server.send_P(200, "text/html; charset=utf-8", SAVED_HTML);
+  sendGz("text/html; charset=utf-8", SAVED_GZ, sizeof(SAVED_GZ));
   message("Gespeichert", "Neustart ...");
   restartAt = millis() + 2500;
 }
@@ -2646,7 +2995,8 @@ static void handleStatus() {
   String t = streamTitle;
   xSemaphoreGive(titleMutex);
   int idx = curStation;
-  String nm = idx < NUM_STATIONS ? stations[idx].name : String("");
+  String nm = tempOn ? tempSt.name : idx < NUM_STATIONS ? stations[idx].name : String("");
+  if (tempOn) idx = -1;
   String j = "{\"idx\":" + String(idx);
   j += ",\"name\":\""  + jsonEsc(nm) + "\"";
   j += ",\"title\":\"" + jsonEsc(t) + "\"";
@@ -2657,7 +3007,10 @@ static void handleStatus() {
   j += ",\"bright\":"  + String(contrast);
   {
     int m;
-    j += ",\"disp\":" + String(dispStyle);
+    j += ",\"disp\":" + String(dispAuto ? DISP_N : dispStyle);
+    j += ",\"ring\":" + String((int)alState) + ",\"sbc\":" + String(sbClock ? 1 : 0);
+    j += ",\"al\":{\"on\":" + String(al.on ? 1 : 0) + ",\"t\":\"" + hhmm(al.t) + "\",\"d\":" + String(al.days) +
+         ",\"v\":" + String(al.vol) + ",\"u\":\"" + jsonEsc(alUrl) + "\"}";
     j += ",\"eq\":[" + String(eqGain[0]) + "," + String(eqGain[1]) + "," + String(eqGain[2]) + "]";
     j += ",\"sch\":" + String(schedMode) + ",\"son\":\"" + hhmm(schedOn) + "\",\"soff\":\"" + hhmm(schedOff) + "\"";
     j += ",\"time\":\"" + (nowMinutes(m) ? hhmm(m) : String("")) + "\"";
@@ -2669,7 +3022,7 @@ static void handleStatus() {
   j += ",\"heap\":"    + String(ESP.getFreeHeap());
   j += ",\"chip\":\"" RR_CHIP "\"";
 #if RR_S3
-  j += ",\"fmt\":\"MP3, AAC/AAC+, FLAC, Opus, Vorbis &uuml;ber http:// und https://, auch Playlisten (.m3u, .pls, .m3u8)\"";
+  j += ",\"fmt\":\"MP3, AAC/AAC+, FLAC, WAV &uuml;ber http:// und https://, auch Playlisten (.m3u, .pls, .m3u8)\"";
 #else
   j += ",\"fmt\":\"Nur MP3-Streams &uuml;ber <b>http://</b> (kein https, kein AAC)\"";
 #endif
@@ -2679,11 +3032,26 @@ static void handleStatus() {
   server.send(200, "application/json", j);
 }
 
+// Bedienung im Web: Radio wecken, laufenden Wecker beenden
 static void wakeIfStandby() {
-  if (!standby) return;
-  standby = false;
-  u8g2.setPowerSave(0);
-  screen = SCR_RADIO;
+  alSnoozeAt = 0;
+  if (alState) { alState = AL_IDLE; alFade = false; volume = alPrevVol; scheduleSave(); }
+  if (standby) { standbyDisplay(false); screen = SCR_RADIO; }
+  audioSend(CMD_VOL, volume);
+}
+
+static uint16_t parseHm(const String &v, uint16_t def) {
+  int h = v.substring(0, 2).toInt(), mi = v.substring(3, 5).toInt();
+  return (v.length() >= 5 && v[2] == ':' && h >= 0 && h < 24 && mi >= 0 && mi < 60) ? h * 60 + mi : def;
+}
+
+static void saveSched() {
+  prefs.putUChar("schMode", schedMode);
+  prefs.putUShort("schOn", schedOn);
+  prefs.putUShort("schOff", schedOff);
+  if (schedMode != 1 && dispSleep) setDispSleep(false);
+  schedLast = -1;                                    // sofort neu auswerten
+  checkSchedule();
 }
 
 static void handleCmd() {
@@ -2692,7 +3060,31 @@ static void handleCmd() {
   if (c == "play") {
     wakeIfStandby();
     playStation(server.hasArg("i") ? server.arg("i").toInt() : curStation);
+  } else if (c == "url") {
+    if (!urlOk(server.arg("u"))) { server.send(400, TXT, "Diese URL kann das Radio nicht abspielen"); return; }
+    wakeIfStandby();
+    playUrl(server.arg("u"), server.arg("n"));
+  } else if (c == "alarm") {
+    al.on   = server.arg("on").toInt() != 0;
+    al.t    = parseHm(server.arg("t"), al.t);
+    al.days = server.arg("d").toInt() & 0x7F;
+    al.vol  = constrain(server.arg("v").toInt(), 1, VOL_MAX);
+    alUrl   = server.arg("u").substring(0, 250);
+    saveAlarm();
+    int m;
+    String t = al.on ? "Wecker " + hhmm(al.t) + " Uhr, " + alarmDays() + ". Gespeichert." : String("Wecker ausgeschaltet.");
+    if (al.on && !nowMinutes(m)) t += " Achtung: Uhrzeit noch nicht verf\xC3\xBC" "gbar (Internet?).";
+    dirty = true;
+    server.send(200, TXT, t);
+    return;
+  } else if (c == "altest") {
+    alarmRing();
+  } else if (c == "sbclock") {
+    sbClock = server.arg("on").toInt() != 0;
+    prefs.putBool("sbClk", sbClock);
+    if (standby) standbyDisplay(true);
   } else if (c == "stop") {
+    if (alState) wakeIfStandby();
     audioSend(CMD_STOP);
     wantPlay = false;
   } else if (c == "next" || c == "prev") {
@@ -2705,7 +3097,7 @@ static void handleCmd() {
     if (on != standby) enterStandby(on);
   } else if (c == "bright") {
     contrast = constrain(server.arg("v").toInt(), 0, 255);
-    u8g2.setContrast(contrast);
+    if (!standby) u8g2.setContrast(contrast);
     scheduleSave();
   } else if (c == "eq") {
     const char *K[3] = { "b", "m", "t" };
@@ -2714,19 +3106,10 @@ static void handleCmd() {
   } else if (c == "disp") {
     setDispStyle(server.arg("s").toInt());
   } else if (c == "sched") {
-    auto parse = [](const String &v, uint16_t def) -> uint16_t {
-      int h = v.substring(0, 2).toInt(), mi = v.substring(3, 5).toInt();
-      return (v.length() >= 5 && h >= 0 && h < 24 && mi >= 0 && mi < 60) ? h * 60 + mi : def;
-    };
     schedMode = constrain(server.arg("m").toInt(), 0, 2);
-    schedOn   = parse(server.arg("on"), schedOn);
-    schedOff  = parse(server.arg("off"), schedOff);
-    prefs.putUChar("schMode", schedMode);
-    prefs.putUShort("schOn", schedOn);
-    prefs.putUShort("schOff", schedOff);
-    if (schedMode != 1 && dispSleep) setDispSleep(false);
-    schedLast = -1;                                  // sofort neu auswerten
-    checkSchedule();
+    schedOn   = parseHm(server.arg("on"), schedOn);
+    schedOff  = parseHm(server.arg("off"), schedOff);
+    saveSched();
     int m;
     String t = schedMode == 0 ? String("Zeitplan ausgeschaltet.")
              : String(schedMode == 1 ? "Display" : "Radio") + " aus " + hhmm(schedOff) + " bis " + hhmm(schedOn) + " Uhr. Gespeichert.";
@@ -2751,11 +3134,8 @@ static void handleStationsGet() {
   server.send(200, TXT, stationsToText());
 }
 
-static void handleStationsPost() {
-  if (!checkAuth()) return;
-  std::vector<StationEntry> v;
-  String err;
-  if (!parseStations(server.arg("plain"), v, err)) { server.send(400, TXT, err); return; }
+// neue Liste übernehmen; der laufende Sender bleibt ausgewählt, auch wenn er verschoben wurde
+static bool applyStations(std::vector<StationEntry> &v) {
   String oldUrl = curStation < NUM_STATIONS ? stations[curStation].url : String("");
   xSemaphoreTake(stMutex, portMAX_DELAY);
   stations.swap(v);
@@ -2763,12 +3143,91 @@ static void handleStationsPost() {
   bool ok = saveStations();
   pendingStation = -1;
   if (screen == SCR_STATIONS) { screen = SCR_MENU; listSel = menuSel; }
-  if (curStation >= NUM_STATIONS) curStation = 0;
-  if (wantPlay && stations[curStation].url != oldUrl) playStation(curStation);
+  int idx = -1;
+  for (int i = 0; i < NUM_STATIONS && idx < 0; i++) if (stations[i].url == oldUrl) idx = i;
+  if (idx >= 0) curStation = idx;
+  else {
+    if (curStation >= NUM_STATIONS) curStation = 0;
+    if (wantPlay && !tempOn) playStation(curStation);
+  }
   scheduleSave();
   dirty = true;
+  return ok;
+}
+
+static void handleStationsPost() {
+  if (!checkAuth()) return;
+  std::vector<StationEntry> v;
+  String err;
+  if (!parseStations(server.arg("plain"), v, err)) { server.send(400, TXT, err); return; }
+  bool ok = applyStations(v);
   server.send(ok ? 200 : 500, TXT, ok ? "Gespeichert: " + String(NUM_STATIONS) + " Sender"
                                       : String("Fehler beim Speichern im Flash"));
+}
+
+// ---------------- Sicherung: Einstellungen und Sender als Textdatei ----------------
+#define BACKUP_HEAD "RetroRadio-Sicherung 1"
+static void handleBackupGet() {
+  if (!checkAuth()) return;
+  String t = BACKUP_HEAD "\n# Firmware " FW_VERSION ", ohne WLAN- und Admin-Passwort\n";
+  auto kv = [&](const char *k, const String &v) { t += k; t += '='; t += v; t += '\n'; };
+  kv("lautstaerke", String(volume));
+  kv("helligkeit", String(contrast));
+  kv("anzeige", String(dispAuto ? DISP_N : dispStyle));
+  kv("bass", String(eqGain[0])); kv("mitten", String(eqGain[1])); kv("hoehen", String(eqGain[2]));
+  kv("zeitplan", String(schedMode)); kv("an", hhmm(schedOn)); kv("aus", hhmm(schedOff));
+  kv("standbyuhr", String(sbClock ? 1 : 0));
+  kv("wecker", String(al.on ? 1 : 0)); kv("weckzeit", hhmm(al.t)); kv("wecktage", String(al.days));
+  kv("wecklautstaerke", String(al.vol)); kv("wecksender", alUrl);
+  t += "[Sender]\n" + stationsToText();
+  server.sendHeader("Content-Disposition", "attachment; filename=\"RetroRadio_Sicherung.txt\"");
+  server.send(200, TXT, t);
+}
+
+static void handleBackupPost() {
+  if (!checkAuth()) return;
+  String t = server.arg("plain");
+  t.replace("\r", "");
+  int p = t.indexOf("[Sender]\n");
+  if (!t.startsWith("RetroRadio-Sicherung") || p < 0) { server.send(400, TXT, "Das ist keine RetroRadio-Sicherung."); return; }
+  std::vector<StationEntry> v;
+  String err;
+  int skip = 0;
+  if (!parseStations(t.substring(p + 9), v, err, &skip)) { server.send(400, TXT, err); return; }
+  int a = 0;
+  while (a < p) {
+    int e = t.indexOf('\n', a), q = t.indexOf('=', a);
+    if (e < 0 || e > p) e = p;
+    if (q > a && q < e) {
+      String k = t.substring(a, q), x = t.substring(q + 1, e);
+      int n = x.toInt();
+      if      (k == "lautstaerke") volume = constrain(n, 0, VOL_MAX);
+      else if (k == "helligkeit")  contrast = constrain(n, 0, 255);
+      else if (k == "anzeige")     setDispStyle(n);
+      else if (k == "bass")        setEq(0, n, false);
+      else if (k == "mitten")      setEq(1, n, false);
+      else if (k == "hoehen")      setEq(2, n, false);
+      else if (k == "zeitplan")    schedMode = constrain(n, 0, 2);
+      else if (k == "an")          schedOn = parseHm(x, schedOn);
+      else if (k == "aus")         schedOff = parseHm(x, schedOff);
+      else if (k == "standbyuhr")  sbClock = n != 0;
+      else if (k == "wecker")      al.on = n != 0;
+      else if (k == "weckzeit")    al.t = parseHm(x, al.t);
+      else if (k == "wecktage")    al.days = n & 0x7F;
+      else if (k == "wecklautstaerke") al.vol = constrain(n, 1, VOL_MAX);
+      else if (k == "wecksender")  alUrl = x.substring(0, 250);
+    }
+    a = e + 1;
+  }
+  saveEq(); saveAlarm(); saveSched();
+  prefs.putBool("sbClk", sbClock);
+  audioSend(CMD_VOL, volume);
+  if (!standby) u8g2.setContrast(contrast);
+  bool ok = applyStations(v);
+  dlog("[Sicherung] wiederhergestellt: %d Sender, %d uebersprungen", NUM_STATIONS, skip);
+  String r = ok ? "Wiederhergestellt: " + String(NUM_STATIONS) + " Sender und alle Einstellungen." : String("Fehler beim Speichern im Flash");
+  if (skip) r += " " + String(skip) + " Sender kann dieses Radio nicht abspielen, sie fehlen.";
+  server.send(ok ? 200 : 500, TXT, r);
 }
 
 static void handleWifiPost() {
@@ -2804,7 +3263,7 @@ static void handleRestart() {
 static void handleUpdateUpload() {
   HTTPUpload &up = server.upload();
   if (up.status == UPLOAD_FILE_START) {
-    otaAuthOk = !portalActive && server.authenticate(ADMIN_USER, adminPass.c_str());
+    otaAuthOk = !portalActive && originOk() && server.authenticate(ADMIN_USER, adminPass.c_str());
     if (!otaAuthOk) return;
     otaRunning = true;
     message("Firmware-Update", "bitte warten ...");
@@ -2856,7 +3315,7 @@ static String updateErrText() {
     case UPDATE_ERROR_MAGIC_BYTE:
       return "Keine ESP32-Firmware (falsche Datei?). Bitte RetroRadio_\xE2\x80\xA6_update.bin w\xC3\xA4hlen.";
     case UPDATE_ERROR_ACTIVATE:
-      return "Firmware ung\xC3\xBCltig oder f\xC3\xBCr einen anderen Chip (ESP32-C3 n\xC3\xB6tig).";
+      return "Firmware ung\xC3\xBCltig oder f\xC3\xBCr einen anderen Chip (dieses Radio: " RR_CHIP ").";
     case UPDATE_ERROR_STREAM:
     case UPDATE_ERROR_ABORT:
       return "\xC3\x9C" "bertragung abgebrochen (WLAN?).";
@@ -2942,7 +3401,12 @@ static void setupWeb() {
   server.on("/api/diag",     HTTP_GET,  handleDiag);
   server.on("/api/log",      HTTP_GET,  handleLog);
   server.on("/api/diag/reset", HTTP_POST, handleDiagReset);
+  server.on("/need",         HTTP_GET,  handleNeed);
+  server.on("/api/backup",   HTTP_GET,  handleBackupGet);
+  server.on("/api/backup",   HTTP_POST, handleBackupPost);
   server.onNotFound(handleNotFound);
+  static const char *HDR[] = { "Origin" };
+  server.collectHeaders(HDR, 1);
   server.begin();
 }
 
@@ -2963,6 +3427,10 @@ static void doConnect() {
 }
 
 static void handleKey(const KeyEvent &e) {
+  if (alState && (e.key == K_OK || e.key == K_MENU)) {   // Wecker läuft: OK = schlummern, Menü = aus
+    if (e.key == K_OK) alarmSnooze(); else { dlog("[Wecker] aus"); enterStandby(true); }
+    return;
+  }
   if (standby) {                                     // jede Taste weckt
     if (e.ev != EV_REPEAT) enterStandby(false);
     return;
@@ -3000,12 +3468,13 @@ static void handleKey(const KeyEvent &e) {
           case 0: screen = SCR_STATIONS; listSel = curStation; listTop = 0; break;
           case 1: startPortal(); break;
           case 2: openWifiSetup(); break;
-          case 3: screen = SCR_DISP; listSel = dispStyle; listTop = 0; break;
+          case 3: screen = SCR_DISP; listSel = dispAuto ? DISP_N : dispStyle; listTop = 0; break;
           case 4: screen = SCR_EQ; eqRow = 0; break;
-          case 5: screen = SCR_CONTRAST; break;
-          case 6: screen = SCR_SLEEP; listSel = sleepSel; listTop = 0; break;
-          case 7: screen = SCR_INFO; infoPage = 0; break;
-          case 8: screen = SCR_RADIO; enterStandby(true); break;
+          case 5: screen = SCR_ALARM; alRow = 0; break;
+          case 6: screen = SCR_CONTRAST; break;
+          case 7: screen = SCR_SLEEP; listSel = sleepSel; listTop = 0; break;
+          case 8: screen = SCR_INFO; infoPage = 0; break;
+          case 9: screen = SCR_RADIO; enterStandby(true); break;
         }
       }
       break;
@@ -3056,7 +3525,26 @@ static void handleKey(const KeyEvent &e) {
       if (e.key == K_OK || e.key == K_MENU) { scheduleSave(); screen = SCR_MENU; listSel = menuSel; }
       break;
 
-    // ---------------------------------------------------------- SCHLAF-TIMER
+    // --------------------------------------------------------------- WECKER
+    case SCR_ALARM: {
+      int d = !step ? 0 : e.key == K_LEFT ? 1 : e.key == K_RIGHT ? -1 : 0;
+      if (d) switch (alRow) {
+        case 0: al.on = !al.on; break;
+        case 1: al.t = (al.t + 1440 + d * 60) % 1440; break;
+        case 2: al.t = al.t / 60 * 60 + (al.t % 60 + 60 + d) % 60; break;
+        case 3: {                                    // täglich, Mo-Fr, Sa+So, einmalig (einzelne Tage im Web)
+          int i = 0;
+          while (i < 4 && AL_PRESET[i] != al.days) i++;
+          al.days = AL_PRESET[i == 4 ? 0 : (i + 4 - d) % 4];
+          break;
+        }
+      }
+      if (e.key == K_OK && e.ev == EV_SHORT) alRow = (alRow + 1) % 4;
+      if (e.key == K_MENU) { saveAlarm(); screen = SCR_MENU; listSel = menuSel; }
+      break;
+    }
+
+    // ---------------------------------------------------------------- KLANG
     case SCR_EQ:
       if (e.key == K_LEFT  && step) setEq(eqRow, eqGain[eqRow] + 1, false);
       if (e.key == K_RIGHT && step) setEq(eqRow, eqGain[eqRow] - 1, false);
@@ -3066,8 +3554,8 @@ static void handleKey(const KeyEvent &e) {
       break;
 
     case SCR_DISP:
-      if (e.key == K_LEFT  && step) listSel = (listSel + DISP_N - 1) % DISP_N;
-      if (e.key == K_RIGHT && step) listSel = (listSel + 1) % DISP_N;
+      if (e.key == K_LEFT  && step) listSel = (listSel + DISP_N) % (DISP_N + 1);
+      if (e.key == K_RIGHT && step) listSel = (listSel + 1) % (DISP_N + 1);
       if (e.key == K_OK && e.ev == EV_SHORT) { setDispStyle(listSel); screen = SCR_RADIO; }
       if (e.key == K_MENU) { screen = SCR_MENU; listSel = menuSel; }
       break;
@@ -3103,6 +3591,22 @@ static void handleKey(const KeyEvent &e) {
 // ===========================================================================
 //                                SETUP / LOOP
 // ===========================================================================
+// Rückfall bei kaputten Updates: Eine neue Firmware gilt erst als gut, wenn sie 20 s gelaufen ist.
+// Stürzt sie vorher ab, startet der Bootloader wieder die alte.
+extern "C" bool verifyRollbackLater() { return true; }
+static void confirmFirmware() {
+  static bool done = false;
+  if (done) return;
+  done = true;
+  // nur, wenn die laufende Fassung noch auf Bestätigung wartet - sonst würde nach einem
+  // frischen Update die noch nie gestartete neue Fassung als gut markiert
+  esp_ota_img_states_t st;
+  if (esp_ota_get_state_partition(esp_ota_get_running_partition(), &st) == ESP_OK && st == ESP_OTA_IMG_PENDING_VERIFY) {
+    esp_ota_mark_app_valid_cancel_rollback();
+    dlog("[OTA] neue Firmware laeuft, Update bestaetigt");
+  }
+}
+
 void setup() {
   Serial.begin(115200);
 #if ARDUINO_USB_CDC_ON_BOOT
@@ -3135,7 +3639,14 @@ void setup() {
   volume     = constrain(prefs.getInt("volume", VOL_DEFAULT), 0, VOL_MAX);
   contrast   = constrain(prefs.getInt("contrast", 200), 0, 255);
   schedMode  = min<uint8_t>(prefs.getUChar("schMode", 0), 2);
-  dispStyle  = min<uint8_t>(prefs.getUChar("dSty", 0), DISP_N - 1);
+  dispStyle  = min<uint8_t>(prefs.getUChar("dSty", 0), DISP_N);
+  if (dispStyle == DISP_N) { dispAuto = true; dispStyle = 1; }
+  sbClock    = prefs.getBool("sbClk", false);
+  al.on      = prefs.getBool("alOn", false);
+  al.t       = min<uint16_t>(prefs.getUShort("alT", 6 * 60 + 30), 1439);
+  al.days    = prefs.getUChar("alD", 0x1F) & 0x7F;
+  al.vol     = constrain((int)prefs.getUChar("alV", 8), 1, VOL_MAX);
+  alUrl      = prefs.getString("alU", "");
   if (prefs.getBytesLength("eq") == 3) prefs.getBytes("eq", eqGain, 3);
   for (int i = 0; i < 3; i++) eqGain[i] = constrain(eqGain[i], -EQ_MAX, EQ_MAX);
   eqDirty = true;
@@ -3191,10 +3702,9 @@ void setup() {
 #endif
 
   setupWeb();
-  bool bootStandby = prefs.getBool("bootSb", false);
-  if (bootStandby) prefs.putBool("bootSb", false);
-  if (ok && bootStandby) {                         // nach nächtlichem Auto-Update still bleiben
-    startMdns(); screen = SCR_RADIO; standby = true; u8g2.setPowerSave(1);
+  bool bootStandby = rtcStandby == SB_MAGIC && esp_reset_reason() != ESP_RST_POWERON;
+  if (ok && bootStandby) {                         // war vor dem Neustart in Standby: still bleiben
+    startMdns(); screen = SCR_RADIO; standbyDisplay(true);
   } else if (ok) { startMdns(); screen = SCR_RADIO; playStation(curStation); }
   else    { message("Kein WLAN", "Bitte einrichten"); delay(1500); startPortal(); }
   dirty = true;
@@ -3208,7 +3718,9 @@ void loop() {
   server.handleClient();
   if (arduinoOtaOn && !portalActive) ArduinoOTA.handle();   // blockiert nur während eines IDE-Updates
   if (portalActive) dns.processNextRequest();
-  if (restartAt && (int32_t)(now - restartAt) >= 0) { delay(100); ESP.restart(); }
+  static uint32_t loopStart = now;
+  if (now - loopStart > 20000) confirmFirmware();
+  if (restartAt && (int32_t)(now - restartAt) >= 0) { confirmFirmware(); delay(100); ESP.restart(); }
   if (otaRunning) { delay(1); return; }            // während des Updates nichts anderes tun
 
   // Diagnose: Zusammenfassung alle 5 min, Warnungen sofort
@@ -3223,6 +3735,11 @@ void loop() {
   if (sinceBeat > 15000 && now - lastHangWarn > 60000) {
     lastHangWarn = now;
     dlog("[Diag] WARNUNG: Audio-Task reagiert seit %ld s nicht", (long)(sinceBeat / 1000));
+  }
+  if (sinceBeat > 90000 && wantPlay) {              // hängt endgültig: neu starten, spielt danach weiter
+    dlog("[Diag] Audio-Task haengt -> Neustart");
+    delay(200);
+    ESP.restart();
   }
 
   // Hotspot läuft lange ohne Besucher, aber ein WLAN ist gespeichert
@@ -3247,6 +3764,19 @@ void loop() {
   if (dispWakeUntil && (int32_t)(now - dispWakeUntil) >= 0) {
     dispWakeUntil = 0;
     if (dispSleep && !standby) u8g2.setPowerSave(1);
+  }
+
+  alarmTick();
+  sleepFade(now);
+  static uint32_t lastAuto = 0;
+  if (dispAuto && now - lastAuto > 120000) { lastAuto = now; nextAutoStyle(); dirty = true; }
+  static uint32_t lastClk = 0;
+  if (standby && sbClock && !dispSleep && now - lastClk > 1000) {   // Uhr: nur bei neuer Minute zeichnen
+    lastClk = now;
+    static int shownMin = -1;
+    int m = -1;
+    nowMinutes(m);
+    if (m != shownMin) { shownMin = m; drawStandbyClock(); }
   }
 
   // Sleep-Timer
